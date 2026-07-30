@@ -1,0 +1,16 @@
+model {
+  file: "model.sdf"
+  file_format {
+    version {
+      major: 1
+      minor: 9
+    }
+    name: "sdf"
+  }
+}
+name: "Garden Moon"
+description: "Moon environment for the Garden demo"
+version: 1
+authors {
+}
+

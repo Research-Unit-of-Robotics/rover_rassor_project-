@@ -1,0 +1,23 @@
+joy_teleop_node:
+  ros__parameters:
+    cmd_vel_topic: /rover_base_controller/cmd_vel
+    frame_id: base_link
+
+    linear_axis: 1          # left stick vertical
+    angular_axis: 3         # right stick horizontal
+    deadman_button: 5       # RB
+    turbo_button: 4         # LB
+
+    linear_scale: 1.0       # m/s at full stick deflection
+    angular_scale: 2.0      # rad/s at full stick deflection
+    turbo_multiplier: 1.8
+
+    require_deadman: true
+    publish_rate_hz: 20.0
+    joy_timeout_sec: 0.5
+
+joy_node:
+  ros__parameters:
+    device_id: 0
+    deadzone: 0.05
+    autorepeat_rate: 20.0

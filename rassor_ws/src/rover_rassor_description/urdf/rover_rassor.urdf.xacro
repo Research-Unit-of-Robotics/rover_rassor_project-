@@ -1,0 +1,428 @@
+<?xml version="1.0"?>
+<robot name="rover_rassor" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+    <material name="green">
+        <color rgba="0 1 0 1"/>
+    </material>
+
+    <material name="red">
+        <color rgba="1 0 0 1"/>
+    </material>
+
+    <material name="grey">
+        <color rgba="1 1 1 1"/>
+    </material>
+
+    <material name="white">
+        <color rgba="1 1 1 1"/>
+    </material>
+
+    <material name="dark_navy">
+        <color rgba="0.043 0.078 0.153 1.0"/>
+    </material>
+
+    <material name="amber_gold">
+        <color rgba="0.843 0.686 0.031 1.0"/>
+    </material>
+
+    <material name="blue_shade">
+        <color rgba="0.0 0.0 1.0 1.0"/>
+    </material>
+
+
+    <link name="base_footprint"/>
+    
+    <link name="base_link">
+        <visual>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/rover_rassor_full.stl" scale="0.001 0.001 0.001"/>
+            </geometry>
+            <!-- Rotated -90 degrees around Z axis (yaw) to align front of mesh with X-axis -->
+            <origin xyz="0 0 0.0475" rpy="0 0 -1.570796"/>
+            <material name="dark_navy"/>
+        </visual>
+        <collision>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/rover_rassor_full.stl" scale="0.001 0.001 0.001"/>
+            </geometry>
+            <!-- Rotated -90 degrees around Z axis (yaw) -->
+            <origin xyz="0 0 0.0475" rpy="0 0 -1.570796"/>
+        </collision>
+        <inertial>
+            <mass value="3.6"/>
+            <!-- ixx and iyy swapped to account for the 90-degree physical rotation -->
+            <inertia ixx="0.123" ixy="0.0" ixz="0.0" iyy="0.087" iyz="0.0" izz="0.060"/>
+            <origin xyz="0 0 0.15" rpy="0 0 -1.570796"/>
+        </inertial>
+    </link>
+
+    <link name="right_back_wheel_link">
+        <visual>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/Wheel_5X2.stl" scale="0.001 0.001 0.001"/>
+            </geometry>
+            <!-- Aligned to rotate around Y-axis -->
+            <origin xyz="0 0 0" rpy="1.570796 0 0"/>
+            <material name="amber_gold"/>
+        </visual>
+        <collision>
+            <geometry>
+                <cylinder radius="0.13" length="0.005"/>
+            </geometry>
+            <origin xyz="0 0 0" rpy="1.570796 0 0"/>
+        </collision>
+        <inertial>
+            <origin xyz="0 0 0" rpy="1.570796 0 0"/> 
+            <mass value="0.25"/>
+            <inertia ixx="0.00124" ixy="0.0" ixz="0.0" iyy="0.00211" iyz="0.0" izz="0.00124"/>
+        </inertial>
+    </link>
+
+    <link name="left_back_wheel_link">
+        <visual>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/Wheel_5X2.stl" scale="0.001 0.001 0.001"/>
+            </geometry>
+            <!-- Flipped 180 degrees (pi rad) on Z so the outer side faces left -->
+            <origin xyz="0 0 0" rpy="1.570796 0 3.14159265"/>
+            <material name="amber_gold"/>
+        </visual>
+        <collision>
+            <geometry>
+                <cylinder radius="0.13" length="0.005"/>
+            </geometry>
+             <origin xyz="0 0 0" rpy="1.570796 0 3.14159265"/>
+        </collision>
+        <inertial>
+            <origin xyz="0 0 0" rpy="1.570796 0 3.14159265"/> 
+            <mass value="0.25"/>
+            <inertia ixx="0.00124" ixy="0.0" ixz="0.0" iyy="0.00211" iyz="0.0" izz="0.00124"/>
+        </inertial>
+    </link>
+
+    <link name="right_front_wheel_link">
+        <visual>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/Wheel_5X2.stl" scale="0.001 0.001 0.001"/>
+            </geometry>
+            <origin xyz="0 0 0" rpy="1.570796 0 0"/>
+            <material name="amber_gold"/>
+        </visual>
+        <collision>
+            <geometry>
+                <cylinder radius="0.13" length="0.005"/>
+            </geometry>
+             <origin xyz="0 0 0" rpy="1.570796 0 0"/>
+        </collision>
+        <inertial>
+            <origin xyz="0 0 0" rpy="1.570796 0 0"/> 
+            <mass value="0.25"/>
+            <inertia ixx="0.00124" ixy="0.0" ixz="0.0" iyy="0.00211" iyz="0.0" izz="0.00124"/>
+        </inertial>
+    </link>
+
+    <link name="left_front_wheel_link">
+        <visual>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/Wheel_5X2.stl" scale="0.001 0.001 0.001"/>
+            </geometry>
+            <origin xyz="0 0 0" rpy="1.570796 0 3.14159265"/>
+            <material name="amber_gold"/>
+        </visual>
+        <collision>
+            <geometry>
+                <cylinder radius="0.13" length="0.005"/>
+            </geometry>
+             <origin xyz="0 0 0" rpy="1.570796 0 3.14159265"/>
+        </collision>
+        <inertial>
+            <origin xyz="0 0 0" rpy="1.570796 0 3.14159265"/> 
+            <mass value="0.25"/>
+            <inertia ixx="0.00124" ixy="0.0" ixz="0.0" iyy="0.00211" iyz="0.0" izz="0.00124"/>
+        </inertial>
+    </link>
+
+    <!-- IMU link-->
+    <link name="imu_link">
+        <inertial>
+            <origin xyz="-0.00552433659106688 0.000168210391520346 0.000514000497342681" rpy="0 0 0" />
+            <mass value="0.000528415362211671" />
+            <inertia ixx="1.46176048428261E-08" ixy="1.40015117949421E-10" ixz="-1.99633872937403E-12"
+                     iyy="8.59662482954888E-09" iyz="7.52375112767959E-12"
+                     izz="2.30279421279312E-08" />
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/imu_link.STL"/>
+            </geometry>
+            <material name="blue_shade"/>
+        </visual>
+
+        <inertial> 
+            <origin xyz="-0.011945780406062 -0.000381929217680526 -0.0170649378129477" rpy="0 0 0" />
+            <mass value="0.073084435549317" />
+            <inertia ixx="1.96074931730795E-05" ixy="-3.62091076640009E-07" ixz="4.28230084046735E-07" iyy="2.40983835136327E-05" iyz="1.50180909250652E-08" izz="4.14184164228595E-05" />
+        </inertial>
+
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/imu_link.STL"/>
+            </geometry>
+        </collision>
+    </link>
+
+    <!-- 2D LiDAR link -->
+    <link name="laser_link">
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/laser_link.STL"/>
+            </geometry>
+            <material name="grey"/>
+        </visual>
+
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://rover_rassor_description/meshes/laser_link.STL"/>
+            </geometry>
+        </collision>
+    </link>
+
+    <joint name="base_footprint_joint" type="fixed">
+        <parent link="base_footprint"/>
+        <child link="base_link"/>
+        <origin xyz="0 0 0.003" rpy="0 0 0"/>
+    </joint>
+
+    <joint name="base_left_front_wheel_joint" type="continuous"> 
+        <axis xyz="0 1 0"/> 
+        <!-- Moved forward (X=0.185), left (Y=0.237) -->
+        <origin xyz="0.185 0.25 0.127" rpy="0 0 0"/>
+        <parent link="base_link" />
+        <child link="left_front_wheel_link"/>
+        <dynamics damping="0.0" friction="0.0"/>
+        <limit effort="100.0" velocity="10.0"/> 
+    </joint>
+
+    <joint name="base_right_front_wheel_joint" type="continuous"> 
+        <axis xyz="0 1 0"/>
+        <!-- Moved forward (X=0.185), right (Y=-0.26) -->
+        <origin xyz="0.185 -0.26 0.127" rpy="0 0 0"/>
+        <parent link="base_link" />
+        <child link="right_front_wheel_link"/>
+        <dynamics damping="0.0" friction="0.0"/>
+        <limit effort="100.0" velocity="10.0"/> 
+    </joint>
+
+    <joint name="base_left_back_wheel_joint" type="continuous"> 
+        <axis xyz="0 1 0"/>
+        <!-- Moved back (X=-0.185), left (Y=0.237) -->
+        <origin xyz="-0.185 0.25 0.127" rpy="0 0 0"/>
+        <parent link="base_link" />
+        <child link="left_back_wheel_link"/>
+        <dynamics damping="0.0" friction="0.0"/>
+        <limit effort="100.0" velocity="10.0"/> 
+    </joint>
+
+    <joint name="base_right_back_wheel_joint" type="continuous"> 
+        <axis xyz="0 1 0"/>
+        <!-- Moved back (X=-0.185), right (Y=-0.26) -->
+        <origin xyz="-0.185 -0.26 0.127" rpy="0 0 0"/>
+        <parent link="base_link" />
+        <child link="right_back_wheel_link"/>
+        <dynamics damping="0.0" friction="0.0"/>
+        <limit effort="100.0" velocity="10.0"/> 
+    </joint>
+    
+    <!-- IMU joint-->
+    <joint name="imu_joint" type="fixed">
+        <origin xyz="0 0 0.09" rpy="0 0 0"/>
+        <parent link="base_link"/>
+        <child link="imu_link"/>
+        <axis xyz="0 0 0"/>
+    </joint>
+
+    <!-- LiDAR 2D joint-->
+    <joint name="laser_joint" type="fixed">
+        <origin xyz="0.0 0.0 0.378" rpy="0 0 0"/>
+        <parent link="base_link"/>
+        <child link="laser_link"/>
+    </joint>
+
+    <!-- Ros2 gz required tags-->
+
+    <ros2_control name="GazeboSimSystem" type="system">
+        <hardware>
+            <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+        </hardware>
+        
+        <joint name="base_left_front_wheel_joint">
+            <command_interface name="velocity">
+                <param name="min">-10</param>
+                <param name="max">10</param>
+            </command_interface>
+            <state_interface name="position"/>
+            <state_interface name="velocity"/>
+        </joint>
+
+        <joint name="base_right_front_wheel_joint">
+            <command_interface name="velocity">
+                <param name="min">-10</param>
+                <param name="max">10</param>
+            </command_interface>
+            <state_interface name="position"/>
+            <state_interface name="velocity"/>
+        </joint>
+
+        <joint name="base_left_back_wheel_joint">
+            <command_interface name="velocity">
+                <param name="min">-10</param>
+                <param name="max">10</param>
+            </command_interface>
+            <state_interface name="position"/>
+            <state_interface name="velocity"/>
+        </joint>
+
+        <joint name="base_right_back_wheel_joint">
+            <command_interface name="velocity">
+                <param name="min">-10</param>
+                <param name="max">10</param>
+            </command_interface>
+            <state_interface name="position"/>
+            <state_interface name="velocity"/>
+        </joint>
+    </ros2_control>
+
+    <gazebo>
+        <!-- Controller plugin-->
+        <plugin name="gz_ros2_control::GazeboSimROS2ControlPlugin" filename="libgz_ros2_control-system.so">
+            <parameters>$(find rover_rassor_control)/config/rover_controllers.yaml</parameters>
+        </plugin>
+
+        <!-- imu plugin-->
+        <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu">
+        </plugin>
+
+        <!-- LiDAR plugin-->
+         <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+            <render_engine>ogre2</render_engine>
+         </plugin>
+
+    </gazebo>
+
+    <gazebo reference="base_link">
+        <self_collide>false</self_collide>
+    </gazebo>
+
+    <gazebo reference="left_front_wheel_link">
+        <mu1>1.5</mu1>
+        <mu2>1.5</mu2>
+        <self_collide>false</self_collide>
+    </gazebo>
+
+    <gazebo reference="right_front_wheel_link">
+        <mu1>1.5</mu1>
+        <mu2>1.5</mu2>
+        <self_collide>false</self_collide>
+    </gazebo>
+
+    <gazebo reference="left_back_wheel_link">
+        <mu1>1.5</mu1>
+        <mu2>1.5</mu2>
+        <self_collide>false</self_collide>
+    </gazebo>
+
+    <gazebo reference="right_back_wheel_link">
+        <mu1>1.5</mu1>
+        <mu2>1.5</mu2>
+        <self_collide>false</self_collide>
+    </gazebo>
+
+    <!-- Configuration for the imu-->
+
+    <gazebo reference="imu_link">
+        <sensor name="imu" type="imu">
+            <always_on>true</always_on>
+            <update_rate>100</update_rate>
+            <gz_frame_id>imu_link</gz_frame_id>
+            <topic>imu</topic>
+            <imu>
+                <angular_velocity>
+                    <x>
+                        <noise type="gaussian">
+                            <mean>0.0</mean>
+                            <stddev>2e-4</stddev>
+                        </noise>
+                    </x>
+                    <y>
+                        <noise type="gaussian">
+                            <mean>0.0</mean>
+                            <stddev>2e-4</stddev>
+                        </noise>
+                    </y>
+                    <z>
+                        <noise type="gaussian">
+                            <mean>0.0</mean>
+                            <stddev>2e-4</stddev>
+                        </noise>
+                    </z>
+                </angular_velocity>
+                <linear_acceleration>
+                    <x>
+                        <noise type="gaussian">
+                            <mean>0.0</mean>
+                            <stddev>1.7e-2</stddev>
+                        </noise>
+                    </x>
+                    <y>
+                        <noise type="gaussian">
+                            <mean>0.0</mean>
+                            <stddev>1.7e-2</stddev>
+                        </noise>
+                    </y>
+                    <z>
+                        <noise type="gaussian">
+                            <mean>0.0</mean>
+                            <stddev>1.7e-2</stddev>
+                        </noise>
+                    </z>
+                </linear_acceleration>
+            </imu>
+        </sensor>
+    </gazebo>
+
+    <!-- Configuration for the LiDAR-->
+    <gazebo reference="laser_link">
+        <sensor name="lidar" type="gpu_ray">
+            <always_on>true</always_on>
+            <visualize>true</visualize>
+            <topic>scan</topic>
+            <update_rate>5</update_rate>
+            <gz_frame_id>laser_link</gz_frame_id>
+            <ray>
+                <scan>
+                    <horizontal>
+                        <samples>360</samples>
+                        <resolution>1.0</resolution>
+                        <min_angle>0.0</min_angle>
+                        <max_angle>6.28</max_angle>
+                    </horizontal>
+                </scan>
+                <range>
+                    <min>0.12</min>
+                    <max>12.0</max>
+                    <resolution>0.02</resolution>
+                </range>
+                <noise>
+                    <type>gaussian</type>
+                    <mean>0.0</mean>
+                    <stddev>0.01</stddev>
+                </noise>
+            </ray>
+        </sensor>
+    </gazebo>
+
+</robot>

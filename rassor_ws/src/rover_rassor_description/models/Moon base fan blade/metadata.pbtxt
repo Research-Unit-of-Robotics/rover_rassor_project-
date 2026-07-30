@@ -1,0 +1,16 @@
+model {
+  file: "model.sdf"
+  file_format {
+    version {
+      major: 1
+      minor: 9
+    }
+    name: "sdf"
+  }
+}
+name: "Moon Base Fan Blade"
+description: "Moon base fan blade"
+version: 1
+authors {
+}
+

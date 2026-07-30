@@ -1,0 +1,16 @@
+model {
+  file: "model.sdf"
+  file_format {
+    version {
+      major: 1
+      minor: 9
+    }
+    name: "sdf"
+  }
+}
+name: "Humanoid from MJCF"
+description: "Humanoid model from MJCF converted to SDFormat\n\n    MJCF Model: https://github.com/deepmind/mujoco/blob/36b47e56d08e04cee90adc207105c2c58271f998/model/humanoid/humanoid.xml"
+version: 1
+authors {
+}
+

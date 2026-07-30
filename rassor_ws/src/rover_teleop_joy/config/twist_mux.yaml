@@ -1,0 +1,29 @@
+twist_mux:
+  ros__parameters:
+    use_stamped: true
+    use_sim_time: true  # Change to false when moving to the physical rover!
+    topics:
+      joystick:
+        topic: "cmd_vel_joy"
+        timeout: 0.5
+        priority: 80
+      keyboard:
+        topic: "cmd_vel_keyboard"
+        timeout: 0.5
+        priority: 60
+      dance: 
+        topic: "/cmd_vel_dance"
+        timeout: 0.5
+        priority: 90
+      navigation: 
+        topic: "cmd_vel"
+        timeout: 0.5
+        priority: 10
+      
+    
+
+    locks:
+      obstacle_stop:
+        topic: "safety_stop"
+        timeout: 0.5
+        priority: 255

@@ -1,0 +1,42 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 50
+    use_sim_time: true
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    rover_base_controller:
+      type: diff_drive_controller/DiffDriveController
+
+rover_base_controller:
+  ros__parameters:
+    use_sim_time: true
+    use_stamped_vel: false
+    left_wheel_names: ["base_left_front_wheel_joint", "base_left_back_wheel_joint"]
+    right_wheel_names: ["base_right_front_wheel_joint", "base_right_back_wheel_joint"]
+    wheel_separation: 0.68
+    wheel_radius: 0.13
+    
+    odom_frame_id: odom
+    base_frame_id: base_footprint
+    publish_rate: 50.0
+    open_loop: false
+    enable_odom_tf: true
+
+    linear:
+      x:
+        has_velocity_limits: true
+        max_velocity: 1.5
+        has_acceleration_limits: true
+        max_acceleration: 2.0
+    angular:
+      z:
+        has_velocity_limits: true
+        max_velocity: 2.5
+        has_acceleration_limits: true
+        max_acceleration: 3.5
+
+joint_state_broadcaster:
+  ros__parameters:
+    use_sim_time: true

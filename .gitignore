@@ -1,0 +1,28 @@
+# ROS 2 build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+**/build/
+**/install/
+**/log/
+
+# VS Code IntelliSense cache (The culprit!)
+**/.vscode/
+*.db
+*.vc.db
+
+# Web & Mobile dependencies / build files
+**/node_modules/
+**/dist/
+**/.next/
+**/.expo/
+
+# Python cache files
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment & OS files
+*.env
+.DS_Store

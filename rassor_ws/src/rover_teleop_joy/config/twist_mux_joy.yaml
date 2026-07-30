@@ -1,0 +1,20 @@
+joystick_relay:
+  ros__parameters:
+    priority: True
+    turbo:
+      # Absolute maximum forward speed (Turbo Max)
+      linear_forward_max  : 1.8    
+      # The crawl speed you want when approaching a wall (Warning Zone)
+      linear_forward_min  : 0.2    
+
+      # Absolute maximum backward speed
+      linear_backward_max : 1.8    
+      linear_backward_min : 0.2    
+
+      # Absolute maximum turning speed (Angular Max * Turbo Multiplier)
+      angular_max         : 3.6    
+      # The lowest turning speed allowed when close to a wall
+      angular_min         : 0.5    
+
+      # Number of scaling increments between your min and max thresholds
+      steps               : 3
