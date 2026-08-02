@@ -59,7 +59,16 @@ def generate_launch_description():
         output="screen",
         parameters=[
             amcl_config,
-            {"use_sim_time" : use_sim_time}]
+            {
+                "use_sim_time": use_sim_time,
+                "set_initial_pose": True,
+                "always_reset_initial_pose": True,
+                "initial_pose.x": 0.0,
+                "initial_pose.y": 0.0,
+                "initial_pose.z": 0.0,
+                "initial_pose.yaw": 0.0
+            }
+            ]
     )
 
     nav2_lifecycle_manager = Node(
