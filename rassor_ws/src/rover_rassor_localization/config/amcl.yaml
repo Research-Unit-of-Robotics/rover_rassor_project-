@@ -1,17 +1,18 @@
 amcl:
   ros__parameters: 
     #Config for communication with other nodes 
-    use_sim_time: True 
+    use_sim_time: true 
     base_frame_id: "base_footprint"
     global_frame_id: "map"
     odom_frame_id: "odom"
     scan_topic: scan 
-    tf_broadcast: True 
+    tf_broadcast: true 
     transform_tolerance: 1.0 
     save_pose_rate: 0.5
 
-    #Config for intitial guess 
-    set_initial_pose: True 
+    #Config for initial guess 
+    set_initial_pose: true 
+    always_reset_initial_pose: true
     initial_pose:
       x: 0.0
       y: 0.0
