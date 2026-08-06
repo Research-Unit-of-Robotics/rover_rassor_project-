@@ -37,8 +37,8 @@ class DijkstraPlanner(Node):
         map_qos = QoSProfile(depth=10)
         map_qos.durability = DurabilityPolicy.TRANSIENT_LOCAL 
 
-        #Subscriber to the map topic 
-        self.map_sub = self.create_subscription(OccupancyGrid, "/map", self.map_callback, map_qos)
+        #Subscriber to the costmap topic 
+        self.map_sub = self.create_subscription(OccupancyGrid, "/costmap", self.map_callback, map_qos)
         self.pose_sub = self.create_subscription(PoseStamped, "/goal_pose", self.goal_callback, 10)
 
         #publish the path calculated with dijkstra algorithm 
@@ -96,12 +96,12 @@ class DijkstraPlanner(Node):
                 break 
 
             for dir_x, dir_y in explore_directions:
-                new_node: GraphNode =active_node + (dir_x, dir_y)
+                new_node: GraphNode = active_node + (dir_x, dir_y)
                 if self.pose_on_map(new_node) and new_node not in visited_nodes:
                     cell_idx = self.pose_to_cell(new_node)
-                    # Allow free (0) and unexplored (-1) space, but avoid obstacles (> 50)
-                    if self.map_.data[cell_idx] != -1 and self.map_.data[cell_idx] < 50:
-                        new_node.cost = active_node.cost + 1
+                    # Allow free (0) and unexplored (-1) space, but avoid obstacles (> 99)
+                    if self.map_.data[cell_idx] != -1 and self.map_.data[cell_idx] < 99:
+                        new_node.cost = active_node.cost + 1 + self.map_.data[cell_idx]
                         new_node.prev = active_node
                         pending_nodes.put(new_node)
                         visited_nodes.add(new_node)
