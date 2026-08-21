@@ -41,7 +41,7 @@ ament_target_dependencies(dijkstra_planner
   pluginlib
 )
 
-add_library(a_Star_planner SHARED src/a_star_planner.cpp)
+add_library(a_star_planner SHARED src/a_star_planner.cpp)
 ament_target_dependencies(a_star_planner rclcpp nav_msgs geometry_msgs tf2_ros nav2_core nav2_costmap_2d nav2_util pluginlib)
 
 
