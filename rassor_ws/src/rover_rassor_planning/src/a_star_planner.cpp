@@ -124,3 +124,6 @@ unsigned int AStarPlanner::poseToCell(const GraphNode & node)
     return costmap_->getOriginX() * node.y + node.x;
 }
 }  // namespace bumperbot_planning
+
+#include "pluginlib/class_list_macros.hpp"
+PLUGINLIB_EXPORT_CLASS(bumperbot_planning::AStarPlanner, nav2_core::GlobalPlanner)

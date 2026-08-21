@@ -41,6 +41,10 @@ ament_target_dependencies(dijkstra_planner
   pluginlib
 )
 
+add_library(a_Star_planner SHARED src/a_star_planner.cpp)
+ament_target_dependencies(a_star_planner rclcpp nav_msgs geometry_msgs tf2_ros nav2_core nav2_costmap_2d nav2_util pluginlib)
+
+
 # Nav2 Plugin Export
 pluginlib_export_plugin_description_file(nav2_core global_planner_plugins.xml)
 
@@ -52,6 +56,7 @@ install(
 
 install(TARGETS 
   dijkstra_planner
+  a_star_planner
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib 
   LIBRARY DESTINATION lib 
