@@ -37,7 +37,7 @@ void DijkstraPlanner::deactivate()
 nav_msgs::msg::Path DijkstraPlanner::createPlan(
     const geometry_msgs::msg::PoseStamped & start, 
     const geometry_msgs::msg::PoseStamped & goal,
-    std::function<bool()> cancel_checker)
+    std::function<bool()>)
 {
     std::vector<std::pair<int, int>> explore_directions = {
         {-1, 0}, {1, 0}, {0, -1}, {0, 1}
@@ -63,7 +63,7 @@ nav_msgs::msg::Path DijkstraPlanner::createPlan(
             GraphNode new_node = active_node + dir;
             // Check if the new position is within bounds and not an obstacle
             if (std::find(visited_nodes.begin(), visited_nodes.end(), new_node) == visited_nodes.end() &&
-                poseOnMap(new_node) && costmap_->getCost(new_node.x, new_node.y) < 99 && costmap_->getCost(new_node.x, new_node.y) >= 0) {
+                poseOnMap(new_node) && costmap_->getCost(new_node.x, new_node.y) < 99) {
                 // If the node is not visited, add it to the queue
                 new_node.cost = active_node.cost + 1 + costmap_->getCost(new_node.x, new_node.y);
                 new_node.prev = std::make_shared<GraphNode>(active_node);
@@ -113,3 +113,6 @@ unsigned int DijkstraPlanner::poseToCell(const GraphNode & node)
     return costmap_->getSizeInCellsX() * node.y + node.x;
 }
 }  // namespace rover_rassor_planning
+
+#include "pluginlib/class_list_macros.hpp"
+PLUGINLIB_EXPORT_CLASS(rover_rassor_planning::DijkstraPlanner, nav2_core::GlobalPlanner)
