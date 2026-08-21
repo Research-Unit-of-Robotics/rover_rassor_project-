@@ -5,7 +5,7 @@
 #include "rmw/qos_profiles.h"
 
 
-namespace bumperbot_planning
+namespace rover_rassor_planning
 {
 void AStarPlanner::configure(
     const rclcpp_lifecycle::LifecycleNode::WeakPtr & parent, std::string name, 
@@ -126,4 +126,4 @@ unsigned int AStarPlanner::poseToCell(const GraphNode & node)
 }  // namespace bumperbot_planning
 
 #include "pluginlib/class_list_macros.hpp"
-PLUGINLIB_EXPORT_CLASS(bumperbot_planning::AStarPlanner, nav2_core::GlobalPlanner)
+PLUGINLIB_EXPORT_CLASS(rover_rassor_planning::AStarPlanner, nav2_core::GlobalPlanner)

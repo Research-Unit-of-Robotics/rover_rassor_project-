@@ -17,7 +17,7 @@
 #include "tf2_ros/transform_listener.h"
 
 
-namespace bumperbot_planning
+namespace rover_rassor_planning
 {
 struct GraphNode
 {
@@ -68,7 +68,7 @@ private:
     std::shared_ptr<tf2_ros::Buffer> tf_;
     nav2_util::LifecycleNode::SharedPtr node_; 
     nav2_costmap_2d::Costmap2D * costmap_; 
-    std::string global_frame, name_; 
+    std::string global_frame_, name_; 
     
     nav_msgs::msg::Path plan(const geometry_msgs::msg::Pose & start, const geometry_msgs::msg::Pose & goal);
 
@@ -82,6 +82,6 @@ private:
 
     double manhattanDistance(const GraphNode &node, const GraphNode &goal_node);
 };
-}  // namespace bumperbot_planning
+}  // namespace rover_rassor_planning
 
 #endif // A_STAR_PLANNER_HPP
