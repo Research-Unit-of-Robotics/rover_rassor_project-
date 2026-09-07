@@ -10,8 +10,12 @@ find_package(rover_rassor_description REQUIRED)
 
 install(DIRECTORY launch
 DESTINATION share/${PROJECT_NAME}/
-
 )
+
+install(PROGRAMS
+  src/rassor_bridge.py
+  DESTINATION share/${PROJECT_NAME}
+  )
 
 
 if(BUILD_TESTING)
