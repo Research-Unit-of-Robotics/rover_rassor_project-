@@ -1,0 +1,27 @@
+dependencies:
+  idf:
+    source:
+      type: idf
+    version: 5.4.0
+  micro-ros/micro_ros_espidf_component:
+    component_hash: aa806dce316d9ad5e188b73a290525aab1e55ea40d3e5f889c80e43ea9dd122f
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32
+    - esp32s2
+    - esp32s3
+    - esp32c3
+    - esp32c6
+    version: 27.0.0-rolling.20260821
+direct_dependencies:
+- idf
+- micro-ros/micro_ros_espidf_component
+manifest_hash: 4cde226dba4b19d5bb4a250ca915afe044e87a5acd9fd3941c07fc11dffdb443
+target: esp32
+version: 2.0.0

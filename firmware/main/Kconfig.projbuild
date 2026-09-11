@@ -1,0 +1,55 @@
+menu "Micro-ROS Log"
+    config ENABLE_MICROROS_LOGGING
+        bool "Enable micro-ROS /rosout logging"
+        default n
+        help
+            If enabled, initializes a publisher on /rosout and compiles the logging functions.
+            If disabled, completely removes logging overhead to save flash/RAM.
+
+    choice SAFE_LOG_LEVEL
+        prompt "SAFE_LOG minimum log level"
+        default SAFE_LOG_LEVEL_INFO
+        help
+            Compile-time minimum level for SAFE_LOG* and UROS_LOG* macros.
+            Any call below this level is replaced with a no-op by the
+            preprocessor – zero flash and zero CPU cost, identical to how
+            ESP_LOGx level filtering works. Levels mirror esp_log_level_t:
+              NONE    – all logging disabled (smallest firmware)
+              ERROR   – errors only
+              WARN    – warnings + errors
+              INFO    – info + warnings + errors  (default)
+              DEBUG   – debug + all above
+              VERBOSE – everything
+
+        config SAFE_LOG_LEVEL_NONE
+            bool "None"
+        config SAFE_LOG_LEVEL_ERROR
+            bool "Error"
+        config SAFE_LOG_LEVEL_WARN
+            bool "Warning"
+        config SAFE_LOG_LEVEL_INFO
+            bool "Info"
+        config SAFE_LOG_LEVEL_DEBUG
+            bool "Debug"
+        config SAFE_LOG_LEVEL_VERBOSE
+            bool "Verbose"
+    endchoice
+
+    # Hidden int – maps choice to integer so uros_logger.h can use #if comparisons
+    config SAFE_LOG_LEVEL
+        int
+        default 0 if SAFE_LOG_LEVEL_NONE
+        default 1 if SAFE_LOG_LEVEL_ERROR
+        default 2 if SAFE_LOG_LEVEL_WARN
+        default 3 if SAFE_LOG_LEVEL_INFO
+        default 4 if SAFE_LOG_LEVEL_DEBUG
+        default 5 if SAFE_LOG_LEVEL_VERBOSE
+
+    config UROS_LOG_QUEUE_SIZE
+        int "Queue size for asynchronous micro-ROS logging"
+        default 20
+        depends on ENABLE_MICROROS_LOGGING
+        help
+            Maximum number of log messages that can be queued by tasks
+            before being drained and published by micro_ros_task.
+endmenu
