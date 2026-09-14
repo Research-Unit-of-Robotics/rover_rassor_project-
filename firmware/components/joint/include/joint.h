@@ -5,8 +5,7 @@
 #include <stdbool.h>
 #include "driver/rmt_tx.h"
 
-// Define the hardware mapping for a single joint
-// In joint.h, update robot_joint_t:
+// HARDWARE DEFINITION 
 typedef struct {
     const char* name;
     const uint8_t tca_mux_channel;
@@ -25,11 +24,12 @@ typedef struct {
     rmt_encoder_handle_t curve_encoder;
     rmt_encoder_handle_t uniform_encoder;
     bool channel_enabled;
+    uint32_t uniform_speed_payload;
+    uint32_t curve_sample_payload;
 } robot_joint_t;
 
 bool joint_init(robot_joint_t* joint);
-// returns angle in rads
 bool joint_read_position(robot_joint_t* joint);
-// sets the motor pwm
 bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz);
+bool joint_set_enable(robot_joint_t* joint, bool enable);
 #endif

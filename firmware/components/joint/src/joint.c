@@ -1,3 +1,4 @@
+
 #include "joint.h"
 #include "TCA9548A.h"
 #include "PCF8575.h"
@@ -13,8 +14,8 @@
 #define STEP_MOTOR_RESOLUTION_HZ 1000000 // 1MHz resolution
 #define DEFAULT_SAMPLE_POINTS 500
 #define MAX_SAMPLE_POINTS 2000
-#define ACCEL_FACTOR 1.0f
-#define MAX_FREQUENCY 21000 // NEEDS TUNING
+#define ACCEL_FACTOR 1.0f 
+#define MAX_FREQUENCY 1300 // NEEDS TUNING
 #define MIN_FREQ_HZ 100
 
 bool joint_init(robot_joint_t* joint){
@@ -78,7 +79,6 @@ bool joint_read_position(robot_joint_t* joint){
 // creates the rmt signal
 bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz){
     ASYNC_SAFE_LOGI(TAG, "Current frequency for %s: %d", joint->name ? joint->name : "unknown", joint->current_frequency);
-    //ASYNC_SAFE_LOGI(TAG, "for pins %d %d %d", joint->step_pwm_channel, joint->pcf_dir_pin, joint->pcf_en_pin);
     bool target_dir = frequency_hz > 0;
     uint32_t abs_freq = abs(frequency_hz);
     uint16_t target_freq = (abs_freq > MAX_FREQUENCY) ? MAX_FREQUENCY : (uint16_t)abs_freq;
@@ -88,7 +88,7 @@ bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz){
     if (target_freq == joint->current_frequency && target_dir == joint->current_dir) return true;
 
     if (joint->channel_enabled) {
-        rmt_disable(joint->rmt_channel); // logs
+        rmt_disable(joint->rmt_channel); 
         joint->channel_enabled = false;
     }
     
@@ -99,13 +99,11 @@ bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz){
     rmt_encoder_reset(joint->uniform_encoder);
 
     if (target_freq == 0) {
-        set_pin(joint->pcf_en_pin, false);
         joint->current_frequency = 0;
         joint->current_dir = target_dir;
         return true;  
     }
 
-    set_pin(joint->pcf_en_pin, true);
     set_pin(joint->pcf_dir_pin, target_dir);
     
     uint16_t start_freq = (joint->current_frequency == 0) ? MIN_FREQ_HZ : joint->current_frequency;
@@ -145,13 +143,14 @@ bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz){
         esp_err_t err = rmt_new_stepper_motor_curve_encoder(&curve_config, &joint->curve_encoder);
         if (err == ESP_OK) {
             rmt_transmit_config_t tx_curve_config = { .loop_count = 0 };
-            rmt_transmit(joint->rmt_channel, joint->curve_encoder, &sample_points, sizeof(sample_points), &tx_curve_config);
+            joint->curve_sample_payload = sample_points;
+            rmt_transmit(joint->rmt_channel, joint->curve_encoder, &joint->curve_sample_payload, sizeof(joint->curve_sample_payload), &tx_curve_config);
         }
     }
-    
+
     rmt_transmit_config_t tx_uniform_config = { .loop_count = -1 };
-    uint32_t uniform_speed_hz = target_freq;
-    rmt_transmit(joint->rmt_channel, joint->uniform_encoder, &uniform_speed_hz, sizeof(uniform_speed_hz), &tx_uniform_config);
+    joint->uniform_speed_payload = target_freq;
+    rmt_transmit(joint->rmt_channel, joint->uniform_encoder, &joint->uniform_speed_payload, sizeof(joint->uniform_speed_payload), &tx_uniform_config);
 
     joint->current_frequency = target_freq;
     joint->current_dir = target_dir;
@@ -159,3 +158,9 @@ bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz){
     return true;
 }
 
+bool joint_set_enable(robot_joint_t* joint, bool enable){
+    if(joint == NULL) return false;
+    set_pin(joint->pcf_en_pin, !enable); //HIGH deactivates the driver
+    joint->enabled = enable;
+    return true;
+}

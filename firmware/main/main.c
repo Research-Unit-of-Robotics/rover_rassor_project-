@@ -40,7 +40,7 @@ static TaskHandle_t joint_task_handle = NULL;
 static size_t uart_port = UART_NUM_0;
 volatile bool agent_connected = false;
 
-// --- LOGGING STUFF ---
+// LOGGING STUFF
 #define SAFE_LOGE(fmt, ...) \
     if (agent_connected) { UROS_LOGE(TAG, fmt, ##__VA_ARGS__); } \
     else { ESP_LOGE(TAG, fmt, ##__VA_ARGS__); }
@@ -59,24 +59,24 @@ volatile bool agent_connected = false;
     } \
 } while (0)
 
-// pin definitions
+// I2C PIN DEFINITIONS
 #define SDA GPIO_NUM_21
 #define SCL GPIO_NUM_22
 
 static volatile int64_t last_command_time_ms = 0;
 static volatile bool watchdog_tripped = false;
 
-// ___ HARDWARE DEFINITION ___
+// HARDWARE DEFINITION 
 robot_joint_t robot_joints[] = {
     {
         .name                 = "test0",
         .tca_mux_channel      = 0,
-        .pcf_en_pin           = 0,
+        .pcf_en_pin           = 8,
         .pcf_dir_pin          = 0,
-        .step_pwm_channel     = GPIO_NUM_12,
+        .step_pwm_channel     = GPIO_NUM_13,
         
         .current_position_rad = 0.0f,
-        .enabled              = true,
+        .enabled              = false,
         .current_frequency    = 0,
         .target_frequency     = 0,
         .current_dir          = true,
@@ -84,17 +84,19 @@ robot_joint_t robot_joints[] = {
         .rmt_channel          = NULL,
         .curve_encoder        = NULL,
         .uniform_encoder      = NULL,
-        .channel_enabled      = false
+        .channel_enabled      = false,
+        .uniform_speed_payload= 0,
+        .curve_sample_payload = 0
     },
     {
         .name                 = "test1",
         .tca_mux_channel      = 0,
-        .pcf_en_pin           = 0,
+        .pcf_en_pin           = 8,
         .pcf_dir_pin          = 1,
-        .step_pwm_channel     = GPIO_NUM_13,
+        .step_pwm_channel     = GPIO_NUM_12,
         
         .current_position_rad = 0.0f,
-        .enabled              = true,
+        .enabled              = false,
         .current_frequency    = 0,
         .target_frequency     = 0,
         .current_dir          = true,
@@ -102,16 +104,18 @@ robot_joint_t robot_joints[] = {
         .rmt_channel          = NULL,
         .curve_encoder        = NULL,
         .uniform_encoder      = NULL,
-        .channel_enabled      = false
+        .channel_enabled      = false,
+        .uniform_speed_payload= 0,
+        .curve_sample_payload = 0
     },{
         .name                 = "test2",
         .tca_mux_channel      = 0,
-        .pcf_en_pin           = 0,
+        .pcf_en_pin           = 8,
         .pcf_dir_pin          = 2,
         .step_pwm_channel     = GPIO_NUM_14,
         
         .current_position_rad = 0.0f,
-        .enabled              = true,
+        .enabled              = false,
         .current_frequency    = 0,
         .target_frequency     = 0,
         .current_dir          = true,
@@ -119,17 +123,19 @@ robot_joint_t robot_joints[] = {
         .rmt_channel          = NULL,
         .curve_encoder        = NULL,
         .uniform_encoder      = NULL,
-        .channel_enabled      = false
+        .channel_enabled      = false,
+        .uniform_speed_payload= 0,
+        .curve_sample_payload = 0
     }
 ,{
         .name                 = "test3",
         .tca_mux_channel      = 0,
-        .pcf_en_pin           = 0,
+        .pcf_en_pin           = 8,
         .pcf_dir_pin          = 3,
         .step_pwm_channel     = GPIO_NUM_27,
         
         .current_position_rad = 0.0f,
-        .enabled              = true,
+        .enabled              = false,
         .current_frequency    = 0,
         .target_frequency     = 0,
         .current_dir          = true,
@@ -137,12 +143,14 @@ robot_joint_t robot_joints[] = {
         .rmt_channel          = NULL,
         .curve_encoder        = NULL,
         .uniform_encoder      = NULL,
-        .channel_enabled      = false
+        .channel_enabled      = false,
+        .uniform_speed_payload= 0,
+        .curve_sample_payload = 0
     }
 };
 #define NUM_JOINTS (sizeof(robot_joints) / sizeof(robot_joints[0]))
 
-// ___ ROS ENTITIES ___
+// ROS ENTITIES
 static rclc_support_t support;
 static rcl_node_t node;
 static rcl_timer_t timer;
@@ -155,14 +163,14 @@ sensor_msgs__msg__JointState joint_states_msg;
 rcl_subscription_t command_subscriber;
 rassor_interfaces__msg__JointCommand command_msg;
 
-// ___ STATIC MEMORY ARRAYS ___
+// STATIC MEMORY ARRAYS
 // Publisher Memory
 rosidl_runtime_c__String joint_name_array[NUM_JOINTS];
 double joint_position_array[NUM_JOINTS];
 double joint_velocity_array[NUM_JOINTS];
 double joint_effort_array[NUM_JOINTS];
 
-// ___ RECONNECT STATE MACHINE ___
+// RECONNECT STATE MACHINE
 typedef enum {
     WAITING_AGENT,
     AGENT_AVAILABLE,
@@ -172,7 +180,7 @@ typedef enum {
 
 static agent_state_t state = WAITING_AGENT;
 
-// __ SAFETY __
+// SAFETY
 static void safety_stop(void) {
     for (int i = 0; i < NUM_JOINTS; i++) {
         robot_joints[i].target_frequency = 0;
@@ -193,7 +201,7 @@ static void check_command_watchdog(void) {
     }
 }
 
-// __ CALLBACKS __
+// CALLBACKS
 
 // Publisher Callback
 void joint_state_timer_callback(rcl_timer_t * timer, int64_t last_call_time, uintptr_t arg) {
@@ -286,6 +294,10 @@ static void destroy_entities(void) {
 }
 
 static void bind_message_memory(void) {
+    joint_states_msg.header.frame_id.data = (char *)"";
+    joint_states_msg.header.frame_id.size = 0;
+    joint_states_msg.header.frame_id.capacity = 1;
+
     joint_states_msg.name.data = joint_name_array;
     joint_states_msg.name.capacity = NUM_JOINTS;
     joint_states_msg.name.size = NUM_JOINTS;
@@ -313,7 +325,7 @@ static void bind_message_memory(void) {
     }
 }
 
-// --- Freertos tasks ---
+// FREERTOS TASKS
 void micro_ros_task(void * arg) {
     bind_message_memory();
     
@@ -403,14 +415,19 @@ void joint_task(void * arg) {
 
             if (notification_value & NOTIFY_POSITION) {
                 for (int i = 0; i < NUM_JOINTS; i++) {
-                    joint_read_position(&robot_joints[i]);
+                    //joint_read_position(&robot_joints[i]);
                 }
             }
 
             if (notification_value & NOTIFY_VELOCITY) {
                 for (int i = 0; i < NUM_JOINTS; i++) {
-                    int32_t target = robot_joints[i].enabled ? robot_joints[i].target_frequency : 0;
-                    joint_set_velocity(&robot_joints[i], target);
+                    if(robot_joints[i].enabled){
+                        joint_set_enable(&robot_joints[i], true);
+                        joint_set_velocity(&robot_joints[i], robot_joints[i].target_frequency);
+                    }else {
+                        joint_set_velocity(&robot_joints[i], 0);
+                        joint_set_enable(&robot_joints[i], false);
+                    }
                 }
             }
         }
