@@ -1,0 +1,4 @@
+[submodule "onboard_ws/src/realsense-ros"]
+	path = onboard_ws/src/realsense-ros
+	url = https://github.com/JJRRosales/realsense-ros.git
+	branch = jazzy-compat
