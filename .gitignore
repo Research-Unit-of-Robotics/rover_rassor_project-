@@ -1,28 +1,118 @@
-# ROS 2 build artifacts
-ros2_ws/build/
-ros2_ws/install/
-ros2_ws/log/
+# =============================================================================
+# ROS 2 & Colcon Build Artifacts
+# =============================================================================
+build/
+install/
+log/
 **/build/
 **/install/
 **/log/
+.colcon/
+COLCON_IGNORE
 
-# VS Code IntelliSense cache (The culprit!)
+# ROS 2 Bag Recordings & Data
+*.mcap
+*.db3
+rosbag2_*
+
+# =============================================================================
+# C / C++ & CMake
+# =============================================================================
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+install_manifest.txt
+*.o
+*.obj
+*.so
+*.dylib
+*.a
+*.dll
+*.exe
+compile_commands.json
+.clangd/
+.cache/
+
+# =============================================================================
+# Python
+# =============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+develop-eggs/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.venv/
+venv/
+ENV/
+env/
+
+# =============================================================================
+# ESP-IDF & Firmware
+# =============================================================================
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+
+# =============================================================================
+# Web & Mobile (Node, React, Next.js, Expo)
+# =============================================================================
+node_modules/
+**/node_modules/
+.next/
+**/.next/
+.expo/
+**/.expo/
+.expo-shared/
+**/dist/
+.npm/
+.eslintcache
+
+# =============================================================================
+# Secrets, Environment & Credentials
+# =============================================================================
+*.env
+*.env.*
+.env
+.env.*
+!.env.example
+!.env.template
+*.key
+*.pem
+*.cert
+*.crt
+
+# =============================================================================
+# IDEs & Editors
+# =============================================================================
+.vscode/
 **/.vscode/
 *.db
 *.vc.db
+*.opendb
+.idea/
+*.swp
+*.swo
+*~
+*.bak
+.#*
 
-# Web & Mobile dependencies / build files
-**/node_modules/
-**/dist/
-**/.next/
-**/.expo/
-
-# Python cache files
-**/__pycache__/
-*.pyc
-*.pyo
-*.pyd
-
-# Environment & OS files
-*.env
+# =============================================================================
+# Operating System Files
+# =============================================================================
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
