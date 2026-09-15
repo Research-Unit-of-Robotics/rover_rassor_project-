@@ -1,0 +1,11 @@
+build/
+install/
+log/
+.colcon/
+COLCON_IGNORE
+*.mcap
+*.db3
+rosbag2_*
+.vscode/
+.clangd/
+compile_commands.json

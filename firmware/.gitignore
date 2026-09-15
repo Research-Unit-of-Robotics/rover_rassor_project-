@@ -1,5 +1,7 @@
-build
+build/
 sdkconfig
 sdkconfig.old
 managed_components/
 .vscode/
+.clangd/
+compile_commands.json
