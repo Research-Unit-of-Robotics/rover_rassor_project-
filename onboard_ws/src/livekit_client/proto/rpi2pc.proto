@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package rover.rpi2pc;
+
+// Top-level message sent over the LiveKit Data Channel
+// ─────────────────────────────────────────────────────────────────────────────
+// Telemetry Serialization Schema
+// ─────────────────────────────────────────────────────────────────────────────
+message VehicleTelemetry {
+  // Epoch timestamp (milliseconds since sender boot or Unix epoch)
+  // Crucial for latency calculation and data alignment with the video track
+  uint64 timestamp_ms = 1;
+
+  // High-frequency control feedback
+  EncoderData encoders = 2;
+
+  // Medium-frequency IMU Data RealSense
+  IMUData imu = 3;
+
+  // Low-frequency environmental data (wrapped to allow omission if reading fails)
+  optional EnvironmentData environment = 4;
+
+  // Low-frequency positional data (wrapped to allow omission if GPS loses fix)
+  optional LocationData location = 5;
+}
+
+message EncoderData {
+  int32 encoder_1_ticks = 1; // Left wheel ticks/pulses
+  int32 encoder_2_ticks = 2; // Right wheel ticks/pulses
+}
+
+message EnvironmentData {
+  float temperature_celsius = 1;
+  float humidity_percentage = 2;
+}
+
+message LocationData {
+  double latitude = 1;   // WGS 84 coordinate system
+  double longitude = 2;  // WGS 84 coordinate system
+}
+
+message IMUData {
+  float angular_velocity = 1;     // 32b Float from the RealSense
+  float linear_acceleration = 2;  // 32b Float from the RealSense
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiDAR Metadata Serialization Schema
+// ─────────────────────────────────────────────────────────────────────────────
+enum CompressionType {
+  NONE = 0;
+  LZ4 = 1;
+  ZSTD = 2;
+}
+
+message DepthMetadata {
+  uint64 timestamp_ms = 1;      // Sync with telemetry track
+  uint32 frame_id = 2;
+  uint32 width = 3;             // e.g., 640
+  uint32 height = 4;            // e.g., 480
+  CompressionType compression = 5;
+  uint32 uncompressed_size = 6; // Needed by fast decoders like LZ4
+}

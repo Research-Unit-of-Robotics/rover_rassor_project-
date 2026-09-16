@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package sensor_payload;
+
+message Vector3 {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+message ImuData {
+  int64 timestamp_ns = 1;
+  Vector3 linear_acceleration = 2;
+  Vector3 angular_velocity = 3;
+}
+
+message DepthFrame {
+  int64 timestamp_ns = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  uint32 step = 4;
+  
+  enum Compression {
+    NONE = 0;
+    LZ4 = 1;
+  }
+  Compression compression = 5;
+  uint32 uncompressed_size = 6;
+  bytes data = 7; // LZ4-compressed 16-bit raw depth (sensor_msgs::image_encodings::TYPE_16UC1)
+}
+
+message SensorPacket {
+  oneof payload {
+    DepthFrame depth = 1;
+    ImuData imu = 2;
+  }
+}
