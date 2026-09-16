@@ -17,8 +17,11 @@ endif()
 # -----------------------------------------------------------------------------
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_components REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(rassor_interfaces REQUIRED)
 
 # -----------------------------------------------------------------------------
 # 3. Find LiveKit SDK 
@@ -41,7 +44,7 @@ find_library(LIVEKIT_LIBRARY
 )
 
 # -----------------------------------------------------------------------------
-# 4. Declare Your ROS 2 Node Executable
+# 4. Declare Your ROS 2 Node Executable & Component
 # -----------------------------------------------------------------------------
 add_executable(livekit_node 
   src/latency_manager.cpp
@@ -62,8 +65,11 @@ target_include_directories(livekit_node PRIVATE
 
 ament_target_dependencies(livekit_node
   rclcpp
+  rclcpp_components
   std_msgs
   geometry_msgs
+  sensor_msgs
+  rassor_interfaces
 )
 
 target_link_libraries(livekit_node

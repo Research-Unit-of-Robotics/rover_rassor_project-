@@ -22,4 +22,12 @@ struct Telemetry {
     float encoder1;
     float encoder2;
 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Binary Struct for Joint Commands
+// ─────────────────────────────────────────────────────────────────────────────
+struct JointCommandPacket {
+    int32_t step_frequency[8];
+    uint8_t enable[8];
+};
 #pragma pack(pop)

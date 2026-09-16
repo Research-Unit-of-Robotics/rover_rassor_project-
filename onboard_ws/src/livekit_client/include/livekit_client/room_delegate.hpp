@@ -2,8 +2,6 @@
 
 #include <memory>
 #include <string>
-#include <vector>
-#include <optional>
 
 // LiveKit C++ SDK Headers
 #include "livekit/livekit.h"
@@ -18,17 +16,14 @@ class LivekitTwist;
 // ─────────────────────────────────────────────────────────────────────────────
 class RobotRoomDelegate : public livekit::RoomDelegate {
 public:
-    explicit RobotRoomDelegate(std::shared_ptr<LivekitTwist> node);
+    explicit RobotRoomDelegate(LivekitTwist* node);
 
-    void onParticipantConnected(livekit::Room&, 
+    void onUserPacketReceived(livekit::Room& room,
+                              const livekit::UserDataPacketEvent& event) override;
+
+    void onParticipantConnected(livekit::Room& room,
                                 const livekit::ParticipantConnectedEvent& event) override;
-    
-    void onDataTrackPublished(livekit::Room&,
-                              const livekit::DataTrackPublishedEvent& event) override;
-
-    void onDataTrackUnpublished(livekit::Room&,
-                                const livekit::DataTrackUnpublishedEvent& event) override;
 
 private:
-        std::shared_ptr<LivekitTwist> ros_node_;
+    LivekitTwist* ros_node_;
 };
