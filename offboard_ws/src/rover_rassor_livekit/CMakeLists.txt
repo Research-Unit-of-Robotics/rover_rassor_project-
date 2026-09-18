@@ -26,4 +26,9 @@ target_link_libraries(lk_bridge_node
 )
 
 install(TARGETS lk_bridge_node DESTINATION lib/${PROJECT_NAME})
+
+install(PROGRAMS
+  scripts/depth_receiver_pc.py
+  DESTINATION lib/${PROJECT_NAME}
+)
 ament_package()
