@@ -5,7 +5,7 @@ project(livekit_client)
 # 1. Compiler Flags & Standards
 # -----------------------------------------------------------------------------
 if(NOT CMAKE_CXX_STANDARD)
-  set(CMAKE_CXX_STANDARD 17) # LiveKit and ROS 2 Jazzy/Humble heavily utilize C++17/20
+  set(CMAKE_CXX_STANDARD 17) 
 endif()
 
 if(COMPILER_WARNINGS)
@@ -26,7 +26,6 @@ find_package(rassor_interfaces REQUIRED)
 # -----------------------------------------------------------------------------
 # 3. Find LiveKit SDK 
 # -----------------------------------------------------------------------------
-# Allows passing via: colcon build --cmake-args -DLIVEKIT_SDK_ROOT=/path/to/sdk
 set(LIVEKIT_SDK_ROOT "" CACHE PATH "Path to the LiveKit SDK root directory")
 
 find_path(LIVEKIT_INCLUDE_DIR
@@ -44,26 +43,25 @@ find_library(LIVEKIT_LIBRARY
 )
 
 # -----------------------------------------------------------------------------
-# 4. Declare Your ROS 2 Node Executable & Component
+# 4. Declare Your ROS 2 Component (Shared Library)
 # -----------------------------------------------------------------------------
-add_executable(livekit_node 
+# Notice: add_library with SHARED, and src/main.cpp is REMOVED
+add_library(livekit_component SHARED 
   src/latency_manager.cpp
   src/command_dispatcher.cpp
   src/room_delegate.cpp
   src/livekit_twist.cpp
-  src/main.cpp
 )
 
 # -----------------------------------------------------------------------------
 # 5. Link Dependencies
 # -----------------------------------------------------------------------------
-# Include local headers and LiveKit headers explicitly for this target
-target_include_directories(livekit_node PRIVATE 
+target_include_directories(livekit_component PRIVATE 
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   ${LIVEKIT_INCLUDE_DIR}
 )
 
-ament_target_dependencies(livekit_node
+ament_target_dependencies(livekit_component
   rclcpp
   rclcpp_components
   std_msgs
@@ -72,15 +70,24 @@ ament_target_dependencies(livekit_node
   rassor_interfaces
 )
 
-target_link_libraries(livekit_node
+target_link_libraries(livekit_component
   ${LIVEKIT_LIBRARY}
 )
 
 # -----------------------------------------------------------------------------
-# 6. Install Layout (Crucial for ROS 2 to locate your binary)
+# 6. Register Component & Install
 # -----------------------------------------------------------------------------
-install(TARGETS livekit_node
-  DESTINATION lib/${PROJECT_NAME}
+# This registers the plugin in the ament index and auto-generates the executable
+rclcpp_components_register_node(livekit_component
+  PLUGIN "LivekitTwist"      
+  EXECUTABLE livekit_node    
+)
+
+# Install the shared library
+install(TARGETS livekit_component
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
 )
 
 install(DIRECTORY launch config

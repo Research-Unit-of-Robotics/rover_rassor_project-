@@ -9,3 +9,6 @@ rosbag2_*
 .vscode/
 .clangd/
 compile_commands.json
+src/micro_ros_agent/
+src/micro_ros_msgs/
+.env
