@@ -95,6 +95,11 @@ install(DIRECTORY launch config
   OPTIONAL
 )
 
+install(PROGRAMS
+  scripts/depth_publisher_pi.py
+  DESTINATION lib/${PROJECT_NAME}  
+)
+
 # -----------------------------------------------------------------------------
 # 7. Ament Package Exporting
 # -----------------------------------------------------------------------------
