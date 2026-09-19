@@ -11,4 +11,5 @@ rosbag2_*
 compile_commands.json
 src/micro_ros_agent/
 src/micro_ros_msgs/
+src/realsense-ros/
 .env
