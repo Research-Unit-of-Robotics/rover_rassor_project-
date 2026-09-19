@@ -123,17 +123,17 @@ def generate_launch_description():
         ]
     )
     
-    # TODO: Add Node for kinematics + command mux
-    # kinematics_node = Node(
-    #     package='rassor_kinematics',
-    #     executable='kinematics_node', # Replace with actual executable name
-    #     name='kinematics',
-    #     output='screen'
-    # )
+    # Kinematics bridge — converts TwistStamped → JointCommand for Micro-ROS
+    kinematics_node = Node(
+        package='rassor_kinematics',
+        executable='rassor_kinematics_node',
+        name='rassor_kinematics',
+        output='screen',
+    )
 
     return LaunchDescription([
         micro_ros_agent_node,
         container,
         twist_mux_node,
-        # kinematics_node
+        kinematics_node,
     ])
