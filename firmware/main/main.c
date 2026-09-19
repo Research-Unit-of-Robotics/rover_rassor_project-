@@ -69,7 +69,7 @@ static volatile bool watchdog_tripped = false;
 // HARDWARE DEFINITION 
 robot_joint_t robot_joints[] = {
     {
-        .name                 = "test0",
+        .name                 = "FR_WHEEL",
         .tca_mux_channel      = 0,
         .pcf_en_pin           = 8,
         .pcf_dir_pin          = 0,
@@ -89,8 +89,8 @@ robot_joint_t robot_joints[] = {
         .curve_sample_payload = 0
     },
     {
-        .name                 = "test1",
-        .tca_mux_channel      = 0,
+        .name                 = "FL_WHEEL",
+        .tca_mux_channel      = 1,
         .pcf_en_pin           = 8,
         .pcf_dir_pin          = 1,
         .step_pwm_channel     = GPIO_NUM_12,
@@ -108,8 +108,8 @@ robot_joint_t robot_joints[] = {
         .uniform_speed_payload= 0,
         .curve_sample_payload = 0
     },{
-        .name                 = "test2",
-        .tca_mux_channel      = 0,
+        .name                 = "RR_WHEEL",
+        .tca_mux_channel      = 2,
         .pcf_en_pin           = 8,
         .pcf_dir_pin          = 2,
         .step_pwm_channel     = GPIO_NUM_14,
@@ -128,8 +128,8 @@ robot_joint_t robot_joints[] = {
         .curve_sample_payload = 0
     }
 ,{
-        .name                 = "test3",
-        .tca_mux_channel      = 0,
+        .name                 = "RL_WHEEL",
+        .tca_mux_channel      = 3,
         .pcf_en_pin           = 8,
         .pcf_dir_pin          = 3,
         .step_pwm_channel     = GPIO_NUM_27,
@@ -415,7 +415,7 @@ void joint_task(void * arg) {
 
             if (notification_value & NOTIFY_POSITION) {
                 for (int i = 0; i < NUM_JOINTS; i++) {
-                    //joint_read_position(&robot_joints[i]);
+                    joint_read_position(&robot_joints[i]);
                 }
             }
 

@@ -31,10 +31,10 @@ from rassor_interfaces.msg import JointCommand
 # ---------------------------------------------------------------------------
 # Joint index constants — keep in sync with MCU firmware robot_joints[]
 # ---------------------------------------------------------------------------
-IDX_FL_WHEEL = 0
-IDX_RL_WHEEL = 1
-IDX_FR_WHEEL = 2
-IDX_RR_WHEEL = 3
+IDX_FR_WHEEL = 0
+IDX_FL_WHEEL = 1
+IDX_RR_WHEEL = 2
+IDX_RL_WHEEL = 3
 IDX_FRONT_SHOULDER = 4   # TODO: shoulder kinematics
 IDX_REAR_SHOULDER = 5    # TODO: shoulder kinematics
 IDX_FRONT_DRUM = 6       # TODO: drum control
