@@ -66,9 +66,11 @@ bool joint_read_position(robot_joint_t* joint){
     uint16_t raw_angle = read_raw_angle();
     if (raw_angle == AS5600_ERROR_I2C_INIT) {
         ASYNC_SAFE_LOGE(TAG, "AS5600 I2C not init on mux %d", joint->tca_mux_channel);
+        joint->current_position_rad = AS5600_ERROR_I2C_INIT;
         return false;
     } else if (raw_angle == AS5600_ERROR_I2C_READ) {
         ASYNC_SAFE_LOGE(TAG, "AS5600 I2C read failed on mux %d", joint->tca_mux_channel);
+        joint->current_position_rad = AS5600_ERROR_I2C_READ;
         return false;
     } else {
         joint->current_position_rad = (float)raw_angle * AS5600_RAW_TO_DEGREES;
