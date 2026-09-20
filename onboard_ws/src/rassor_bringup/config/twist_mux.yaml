@@ -4,11 +4,11 @@ twist_mux:
     use_sim_time: false  
     topics:
       webpage:
-        topic: "/teleop/cmd_vel"
+        topic: "teleop/cmd_vel"
         timeout: 0.5
         priority: 100
       autonomous_nav:
-        topic: "/nav2/cmd_vel"
+        topic: "nav2/cmd_vel"
         timeout: 0.5
         priority: 50
       
