@@ -57,14 +57,22 @@ class RassorKinematics(Node):
         self.declare_parameter('track_width', 0.4545)         # metres, left↔right
         self.declare_parameter('steps_per_rev', 200)          # full steps / revolution
         self.declare_parameter('idle_timeout_s', 0.5)         # seconds before wheel disable
+        self.declare_parameter('max_step_frequency', 1300.0)  # max steps/sec
+        self.declare_parameter('gear_ratio', 16.0)            # 16:1 planetary gearbox
+        self.declare_parameter('max_linear_vel', 0.5)         # m/s
+        self.declare_parameter('max_angular_vel', 1.0)        # rad/s
 
         self._wheel_radius = self.get_parameter('wheel_radius').value
         self._track_width = self.get_parameter('track_width').value
         self._steps_per_rev = self.get_parameter('steps_per_rev').value
         self._idle_timeout_s = self.get_parameter('idle_timeout_s').value
+        self._max_step_frequency = self.get_parameter('max_step_frequency').value
+        self._gear_ratio = self.get_parameter('gear_ratio').value
+        self._max_linear_vel = self.get_parameter('max_linear_vel').value
+        self._max_angular_vel = self.get_parameter('max_angular_vel').value
 
         # Precompute: (steps_per_rev) / (2π × radius)  [steps / metre]
-        self._mps_to_steps = self._steps_per_rev / (2.0 * math.pi * self._wheel_radius)
+        self._steps_per_metre = self._steps_per_rev * self._gear_ratio / (2.0 * math.pi * self._wheel_radius)
 
         # ------------------------------------------------------------------
         # Internal state
@@ -77,7 +85,7 @@ class RassorKinematics(Node):
         # ------------------------------------------------------------------
         self._publisher = self.create_publisher(
             JointCommand,
-            'rover_rassor/joint_commands',
+            'joint_commands',  # Changed from 'rover_rassor/joint_commands'
             10,
         )
 
@@ -86,7 +94,7 @@ class RassorKinematics(Node):
         # ------------------------------------------------------------------
         self._subscription = self.create_subscription(
             TwistStamped,
-            '/rover_rassor_controller/cmd_vel',
+            'cmd_vel',  # Changed from '/rover_rassor_controller/cmd_vel'
             self._cmd_vel_callback,
             10,
         )
@@ -107,6 +115,14 @@ class RassorKinematics(Node):
             f'track_width={self._track_width} m, '
             f'idle_timeout={self._idle_timeout_s} s).'
         )
+
+        achievable = self._max_step_frequency / self._steps_per_metre
+        if achievable < self._max_linear_vel:
+            self.get_logger().warn(
+                f'max_linear_velocity ({self._max_linear_vel:.3f} m/s) exceeds '
+                f'what max_step_frequency allows ({achievable:.3f} m/s). '
+                f'Full-stick commands will be clamped.'
+            )
 
     # ------------------------------------------------------------------
     # Public helpers — reusable for future joint control subscribers
@@ -141,15 +157,22 @@ class RassorKinematics(Node):
 
     def _cmd_vel_callback(self, msg: TwistStamped) -> None:
         """Compute wheel step frequencies and publish a full JointCommand."""
-        v_x = msg.twist.linear.x
-        omega_z = msg.twist.angular.z
+        v_x = msg.twist.linear.x * self._max_linear_vel
+        omega_z = msg.twist.angular.z * self._max_angular_vel
 
         # Differential-drive kinematics
-        v_left = v_x - (omega_z * self._track_width / 2.0)
-        v_right = v_x + (omega_z * self._track_width / 2.0)
+        half_track = self._track_width / 2.0
+        v_left = v_x - (omega_z * half_track)
+        v_right = v_x + (omega_z * half_track)
 
-        left_steps = round(v_left * self._mps_to_steps)
-        right_steps = round(v_right * self._mps_to_steps)
+        left_steps = round(v_left * self._steps_per_metre)
+        right_steps = round(v_right * self._steps_per_metre)
+
+        peak = max(abs(left_steps), abs(right_steps))
+        if peak > self._max_step_frequency:
+            scale = self._max_step_frequency / peak
+            left_steps *= scale
+            right_steps *= scale
 
         # Build JointCommand
         joint_msg = JointCommand()

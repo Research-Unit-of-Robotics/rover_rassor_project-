@@ -84,11 +84,16 @@ def generate_launch_description():
     )
     
     # Kinematics bridge — converts TwistStamped → JointCommand for Micro-ROS
+    # Example of how you would remap it in the launch file now:
     kinematics_node = Node(
         package='rassor_kinematics',
         executable='rassor_kinematics_node',
         name='rassor_kinematics',
         output='screen',
+        remappings=[
+            ('cmd_vel', '/cmd_vel'),
+            ('joint_commands', '/joint_commands')
+        ]
     )
 
     return LaunchDescription([
