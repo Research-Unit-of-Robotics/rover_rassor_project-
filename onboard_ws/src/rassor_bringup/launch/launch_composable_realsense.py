@@ -84,7 +84,7 @@ def generate_launch_description():
                      'livekit_token': livekit_token
                  }],
                  remappings=[
-                     ('image_raw', '/camera/image_raw'),
+                     ('image_raw', '/color/image_raw'),
                      ('cmd_vel', '/teleop/cmd_vel'),
                      ('joint_commands', '/joint_commands')
                  ],
