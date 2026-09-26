@@ -1,8 +1,3 @@
-/*
- * SPDX-FileCopyrightText: 2021-2022 Espressif Systems (Shanghai) CO LTD
- *
- * SPDX-License-Identifier: Apache-2.0
- */
 #pragma once
 
 #include <stdint.h>
@@ -12,26 +7,27 @@
 extern "C" {
 #endif
 
-/**
- * @brief Stepper motor curve encoder configuration
- */
-typedef struct {
-    uint32_t resolution;    // Encoder resolution, in Hz
-    uint32_t sample_points; // Sample points used for deceleration phase. Note: |end_freq_hz - start_freq_hz| >= sample_points
-    uint32_t start_freq_hz; // Start frequency on the curve, in Hz
-    uint32_t end_freq_hz;   // End frequency on the curve, in Hz
-} stepper_motor_curve_encoder_config_t;
+#define STEPPER_MOTOR_CURVE_SAMPLE_POINTS 60
 
 /**
- * @brief Stepper motor uniform encoder configuration
+ * @brief Stepper motor curve encoder (update) configuration
+ */
+typedef struct {
+    uint32_t start_freq_hz;
+    uint32_t end_freq_hz;
+    float accel_hz_per_s;
+} stepper_motor_curve_update_config_t;
+
+/**
+ * @brief Stepper motor encoder configuration
  */
 typedef struct {
     uint32_t resolution; // Encoder resolution, in Hz
-} stepper_motor_uniform_encoder_config_t;
+} stepper_motor_encoder_config_t;
 
 /**
  * @brief Create stepper motor curve encoder
- *
+ *s
  * @param[in] config Encoder configuration
  * @param[out] ret_encoder Returned encoder handle
  * @return
@@ -39,7 +35,11 @@ typedef struct {
  *      - ESP_ERR_NO_MEM out of memory when creating step motor encoder
  *      - ESP_OK if creating encoder successfully
  */
-esp_err_t rmt_new_stepper_motor_curve_encoder(const stepper_motor_curve_encoder_config_t *config, rmt_encoder_handle_t *ret_encoder);
+esp_err_t rmt_new_stepper_motor_curve_encoder(const stepper_motor_encoder_config_t *config, rmt_encoder_handle_t *ret_encoder);
+
+esp_err_t rmt_update_stepper_motor_curve_table(rmt_encoder_handle_t encoder, const stepper_motor_curve_update_config_t *update_config);
+
+uint32_t rmt_stepper_get_active_points(rmt_encoder_handle_t encoder);
 
 /**
  * @brief Create RMT encoder for encoding step motor uniform phase into RMT symbols
@@ -51,7 +51,8 @@ esp_err_t rmt_new_stepper_motor_curve_encoder(const stepper_motor_curve_encoder_
  *      - ESP_ERR_NO_MEM out of memory when creating step motor encoder
  *      - ESP_OK if creating encoder successfully
  */
-esp_err_t rmt_new_stepper_motor_uniform_encoder(const stepper_motor_uniform_encoder_config_t *config, rmt_encoder_handle_t *ret_encoder);
+esp_err_t rmt_new_stepper_motor_uniform_encoder(const stepper_motor_encoder_config_t *config, rmt_encoder_handle_t *ret_encoder);
+
 
 #ifdef __cplusplus
 }
