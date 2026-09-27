@@ -406,6 +406,7 @@ void joint_task(void * arg) {
     for (int i = 0; i < NUM_JOINTS; i++) {
         joint_init(&robot_joints[i]);
     }
+    joint_set_task_handle(xTaskGetCurrentTaskHandle());
 
     uint32_t notification_value = 0;
 
@@ -428,6 +429,12 @@ void joint_task(void * arg) {
                         joint_set_velocity(&robot_joints[i], 0);
                         joint_set_enable(&robot_joints[i], false);
                     }
+                }
+            }
+
+            if (notification_value & NOTIFY_RAMP_DONE) {
+                for (int i = 0; i < NUM_JOINTS; i++) {
+                    joint_on_ramp_finished(&robot_joints[i]);
                 }
             }
         }

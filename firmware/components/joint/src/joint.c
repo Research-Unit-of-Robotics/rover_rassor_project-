@@ -1,4 +1,3 @@
-
 #include "joint.h"
 #include "TCA9548A.h"
 #include "PCF8575.h"
@@ -12,16 +11,38 @@
 #define TAG "joint"
 
 #define STEP_MOTOR_RESOLUTION_HZ 1000000 // 1MHz resolution
-#define DEFAULT_SAMPLE_POINTS 500
-#define MAX_SAMPLE_POINTS 2000
-#define ACCEL_FACTOR 1.0f 
 #define MAX_FREQUENCY 1300 // NEEDS TUNING
 #define MIN_FREQ_HZ 100
+#define DEFAULT_ACCEL_HZ_PER_SEC 1000.0f 
+#define DEFAULT_JERK_RATIO 1.0f
+
+static TaskHandle_t s_joint_task_handle = NULL;
+
+void joint_set_task_handle(TaskHandle_t handle) {
+    s_joint_task_handle = handle;
+}
+
+IRAM_ATTR
+static bool joint_rmt_tx_done_cb(rmt_channel_handle_t channel, const rmt_tx_done_event_data_t *edata, void *user_data) {
+    robot_joint_t *joint = (robot_joint_t *)user_data;
+    if (joint) {
+        joint->ramp_done = true;
+    }
+    BaseType_t high_task_awoken = pdFALSE;
+    if (s_joint_task_handle != NULL) {
+        xTaskNotifyFromISR(s_joint_task_handle, NOTIFY_RAMP_DONE, eSetBits, &high_task_awoken);
+    }
+    return (high_task_awoken == pdTRUE);
+}
 
 bool joint_init(robot_joint_t* joint){
     if (joint == NULL) {
         return false;
     }
+
+    joint->is_ramping = false;
+    joint->ramp_done = false;
+    joint->channel_enabled = false;
 
     rmt_tx_channel_config_t tx_chan_config = {
         .clk_src = RMT_CLK_SRC_DEFAULT, // select clock source
@@ -40,10 +61,22 @@ bool joint_init(robot_joint_t* joint){
         return false;
     }
 
-    stepper_motor_uniform_encoder_config_t uniform_config = {
+    rmt_tx_event_callbacks_t cbs = {
+        .on_trans_done = joint_rmt_tx_done_cb,
+    };
+    err = rmt_tx_register_event_callbacks(joint->rmt_channel, &cbs, joint);
+    if (err != ESP_OK) {
+        ASYNC_SAFE_LOGE(TAG, "Failed to register RMT callbacks for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
+        rmt_del_channel(joint->rmt_channel);
+        joint->rmt_channel = NULL;
+        return false;
+    }
+
+    stepper_motor_encoder_config_t stepper_config = {
         .resolution = STEP_MOTOR_RESOLUTION_HZ,
     };
-    err = rmt_new_stepper_motor_uniform_encoder(&uniform_config, &joint->uniform_encoder);
+    
+    err = rmt_new_stepper_motor_uniform_encoder(&stepper_config, &joint->uniform_encoder);
 
     if (err != ESP_OK) {
         ASYNC_SAFE_LOGE(TAG, "Failed to create uniform encoder for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
@@ -52,6 +85,16 @@ bool joint_init(robot_joint_t* joint){
         return false;
     }
 
+    // Allocate memory for the curve encoder ONCE at boot
+    err = rmt_new_stepper_motor_curve_encoder(&stepper_config, &joint->curve_encoder);
+
+    if (err != ESP_OK) {
+        ASYNC_SAFE_LOGE(TAG, "Failed to create curve encoder for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
+        rmt_del_channel(joint->rmt_channel);
+        joint->rmt_channel = NULL;
+        return false;
+    }
+    
     ASYNC_SAFE_LOGI(TAG, "Initialized RMT TX channel on GPIO %d for joint %s", joint->step_pwm_channel, joint->name ? joint->name : "unknown");
     return true;
 }
@@ -89,75 +132,124 @@ bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz){
     
     if (target_freq == joint->current_frequency && target_dir == joint->current_dir) return true;
 
-    if (joint->channel_enabled) {
-        rmt_disable(joint->rmt_channel); 
-        joint->channel_enabled = false;
-    }
+    // Reclaim completed/interrupted descriptors back into READY queue (prevents descriptor leakage)
+    rmt_tx_wait_all_done(joint->rmt_channel, 0);
     
+    // Reset state machines without deleting memory
     if (joint->curve_encoder) {
-        rmt_del_encoder(joint->curve_encoder);
-        joint->curve_encoder = NULL;
+        rmt_encoder_reset(joint->curve_encoder);
     }
-    rmt_encoder_reset(joint->uniform_encoder);
+    if (joint->uniform_encoder) {
+        rmt_encoder_reset(joint->uniform_encoder);
+    }
 
     if (target_freq == 0) {
+        // Actually stop the motor: cancel any in-flight transmission (the uniform
+        // encoder was submitted with loop_count = -1, i.e. it runs forever until
+        // explicitly disabled) and drop the enabled flag so a later non-zero
+        // command can re-enable the channel cleanly.
+        if (joint->channel_enabled) {
+            esp_err_t disable_err = rmt_disable(joint->rmt_channel);
+            if (disable_err != ESP_OK) {
+                ASYNC_SAFE_LOGE(TAG, "Failed to disable RMT channel for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(disable_err));
+            }
+            joint->channel_enabled = false;
+        }
         joint->current_frequency = 0;
         joint->current_dir = target_dir;
+        joint->is_ramping = false;
         return true;  
     }
 
+    // Direction handling: if direction reversed while moving, start acceleration from MIN_FREQ_HZ
+    bool dir_changed = (target_dir != joint->current_dir && joint->current_frequency > 0);
     set_pin(joint->pcf_dir_pin, target_dir);
+    joint->current_dir = target_dir;
     
-    uint16_t start_freq = (joint->current_frequency == 0) ? MIN_FREQ_HZ : joint->current_frequency;
-    uint32_t delta_freq = abs((int)target_freq - (int)start_freq);
+    uint16_t start_freq = (dir_changed || joint->current_frequency == 0) ? MIN_FREQ_HZ : joint->current_frequency;
 
-    uint32_t sample_points = 0;
-    if (delta_freq > 1) {
-        uint32_t desired_points = (uint32_t)(delta_freq * ACCEL_FACTOR);
-        sample_points = (desired_points >= DEFAULT_SAMPLE_POINTS) ? DEFAULT_SAMPLE_POINTS : desired_points;
-        if (sample_points > MAX_SAMPLE_POINTS) {
-            sample_points = MAX_SAMPLE_POINTS;
+    // Enable hardware before pushing queues -- but only if it isn't already
+    // enabled. rmt_enable() returns ESP_ERR_INVALID_STATE when called on a
+    // channel that's already enabled, and since this function runs on every
+    // velocity update (not just the first), calling it unconditionally failed
+    // on every call after the first for every joint.
+    if (!joint->channel_enabled) {
+        esp_err_t enable_err = rmt_enable(joint->rmt_channel);
+        if (enable_err != ESP_OK) {
+            ASYNC_SAFE_LOGE(TAG, "Failed to enable RMT channel for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(enable_err));
+            return false;
         }
-        if (sample_points >= delta_freq) {
-            sample_points = delta_freq;
-        }
-        if (sample_points < 2) {
-            sample_points = 0;
-        }
+        joint->channel_enabled = true;
     }
 
     esp_err_t err;
 
-    err = rmt_enable(joint->rmt_channel);
-    if(err != ESP_OK){
-        ASYNC_SAFE_LOGE(TAG, "Failed to enable RMT channel for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
-        return false;
-    }
-    joint->channel_enabled = true;
-
-    if (sample_points > 0) {
-        stepper_motor_curve_encoder_config_t curve_config = {
-            .resolution = STEP_MOTOR_RESOLUTION_HZ,
-            .sample_points = sample_points,
+    // Only inject an acceleration curve if the frequency is actually changing
+    if (start_freq != target_freq && joint->curve_encoder) {
+        stepper_motor_curve_update_config_t update_config = {
             .start_freq_hz = start_freq,
             .end_freq_hz = target_freq,
+            .accel_hz_per_s = DEFAULT_ACCEL_HZ_PER_SEC,
+            .jerk_ratio = DEFAULT_JERK_RATIO,
         };
-        esp_err_t err = rmt_new_stepper_motor_curve_encoder(&curve_config, &joint->curve_encoder);
-        if (err == ESP_OK) {
+
+        // Mathematically update the fixed block of memory in-place
+        rmt_update_stepper_motor_curve_table(joint->curve_encoder, &update_config);
+
+        // Get exact number of points generated by the true kinematics equations
+        joint->curve_sample_payload = rmt_stepper_get_active_points(joint->curve_encoder);
+
+        if (joint->curve_sample_payload > 0) {
             rmt_transmit_config_t tx_curve_config = { .loop_count = 0 };
-            joint->curve_sample_payload = sample_points;
-            rmt_transmit(joint->rmt_channel, joint->curve_encoder, &joint->curve_sample_payload, sizeof(joint->curve_sample_payload), &tx_curve_config);
+            joint->is_ramping = true;
+            joint->current_frequency = target_freq;
+
+            // Submit ONLY the curve! Do NOT queue uniform behind it to prevent queue accumulation and races!
+            err = rmt_transmit(joint->rmt_channel, joint->curve_encoder, &joint->curve_sample_payload, sizeof(joint->curve_sample_payload), &tx_curve_config);
+            if (err != ESP_OK) {
+                ASYNC_SAFE_LOGE(TAG, "Failed to transmit curve for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
+                joint->is_ramping = false;
+            } else {
+                return true;
+            }
         }
     }
 
+    // Direct uniform continuous step signal (if start_freq == target_freq or curve skipped)
     rmt_transmit_config_t tx_uniform_config = { .loop_count = -1 };
     joint->uniform_speed_payload = target_freq;
-    rmt_transmit(joint->rmt_channel, joint->uniform_encoder, &joint->uniform_speed_payload, sizeof(joint->uniform_speed_payload), &tx_uniform_config);
-
     joint->current_frequency = target_freq;
-    joint->current_dir = target_dir;
+    joint->is_ramping = false;
+    err = rmt_transmit(joint->rmt_channel, joint->uniform_encoder, &joint->uniform_speed_payload, sizeof(joint->uniform_speed_payload), &tx_uniform_config);
+    if (err != ESP_OK) {
+        ASYNC_SAFE_LOGE(TAG, "Failed to transmit uniform for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
+        return false;
+    }
 
     return true;
+}
+
+void joint_on_ramp_finished(robot_joint_t* joint) {
+    if (!joint || !joint->is_ramping || !joint->ramp_done || !joint->channel_enabled) {
+        return;
+    }
+    joint->is_ramping = false;
+    joint->ramp_done = false;
+
+    // Recycle the completed curve transaction from COMPLETE queue
+    rmt_tx_wait_all_done(joint->rmt_channel, 0);
+
+    // Queue the uniform continuous step signal now that curve has completed
+    rmt_transmit_config_t tx_uniform_config = { .loop_count = -1 };
+    joint->uniform_speed_payload = joint->current_frequency;
+    esp_err_t err = rmt_transmit(joint->rmt_channel, joint->uniform_encoder, 
+                                 &joint->uniform_speed_payload, 
+                                 sizeof(joint->uniform_speed_payload), 
+                                 &tx_uniform_config);
+    if (err != ESP_OK) {
+        ASYNC_SAFE_LOGE(TAG, "Failed to start uniform transmission for %s: %s", 
+                        joint->name ? joint->name : "unknown", esp_err_to_name(err));
+    }
 }
 
 bool joint_set_enable(robot_joint_t* joint, bool enable){

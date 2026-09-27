@@ -5,6 +5,11 @@
 #include <stdbool.h>
 #include "driver/rmt_tx.h"
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#define NOTIFY_RAMP_DONE (1 << 2)
+
 // HARDWARE DEFINITION 
 typedef struct {
     const char* name;
@@ -26,10 +31,15 @@ typedef struct {
     bool channel_enabled;
     uint32_t uniform_speed_payload;
     uint32_t curve_sample_payload;
+
+    bool is_ramping;
+    volatile bool ramp_done;
 } robot_joint_t;
 
 bool joint_init(robot_joint_t* joint);
 bool joint_read_position(robot_joint_t* joint);
 bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz);
 bool joint_set_enable(robot_joint_t* joint, bool enable);
+void joint_on_ramp_finished(robot_joint_t* joint);
+void joint_set_task_handle(TaskHandle_t handle);
 #endif
