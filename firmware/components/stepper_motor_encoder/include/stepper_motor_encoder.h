@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define STEPPER_MOTOR_CURVE_SAMPLE_POINTS 60
+#define STEPPER_MOTOR_CURVE_SAMPLE_POINTS 128
 
 /**
  * @brief Stepper motor curve encoder (update) configuration
@@ -16,6 +16,7 @@ typedef struct {
     uint32_t start_freq_hz;
     uint32_t end_freq_hz;
     float accel_hz_per_s;
+    float    jerk_ratio;
 } stepper_motor_curve_update_config_t;
 
 /**
