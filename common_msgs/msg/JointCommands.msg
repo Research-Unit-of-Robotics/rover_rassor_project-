@@ -1,0 +1,1 @@
+JointCommand[<=8] commands # array of JointCommand messages, max 8 joints

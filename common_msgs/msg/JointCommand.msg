@@ -1,3 +1,4 @@
-# Fixed-size arrays aligned to the MCU's robot_joints[] index
-int32[8] step_frequency   # Target step frequency (PWM frequency) in Hz; sign indicates direction (+: fwd, -: rev)
-bool[8] enable            # True = drive, False = lock/disable
+uint8 joint_id # index in the mcu's robot_joints[] array
+int32 step_frequency # target step frequency (PWM frequency) in Hz; sign indicates direction (+: fwd, -: rev)
+uint32 steps # target displacement in number of steps (magnitude only, direction relies on step_frequency sign)
+bool enable # true = drive, false = lock/disable
