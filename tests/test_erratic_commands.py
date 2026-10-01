@@ -44,6 +44,11 @@ from rassor_interfaces.msg import JointCommand, JointCommands
 # Hard cap on any single joint's |step_frequency| [Hz / steps-per-second].
 MAX_STEP_FREQUENCY: int = 1300
 
+# Step count range per command [steps].  Values are drawn from
+# [STEPS_MIN, STEPS_MAX] and re-randomised together with the frequency.
+STEPS_MIN: int = 200
+STEPS_MAX: int = 5000
+
 # Guaranteed minimum publish rate [Hz].
 PUBLISH_RATE_HZ: float = 10.0
 
@@ -84,6 +89,7 @@ class ErraticCommandPublisher(Node):
 
         # Current command state (shared between the two timers)
         self._step_frequency: list[int] = [0] * NUM_JOINTS
+        self._steps:          list[int] = [STEPS_MIN] * NUM_JOINTS   # randomised each cycle
         self._enable: list[bool] = [(i in ENABLED_JOINTS) for i in range(NUM_JOINTS)]
 
         # Publisher — JointCommands (array)
@@ -109,6 +115,7 @@ class ErraticCommandPublisher(Node):
             f'ErraticCommandPublisher started | '
             f'publish_rate={PUBLISH_RATE_HZ} Hz | '
             f'max_step_frequency=±{MAX_STEP_FREQUENCY} | '
+            f'steps=[{STEPS_MIN}, {STEPS_MAX}] | '
             f'enabled_joints={ENABLED_JOINTS}'
         )
 
@@ -127,12 +134,14 @@ class ErraticCommandPublisher(Node):
 
         Uses a sine-perturbed random walk so consecutive values look
         like someone wiggling an analogue stick rather than pure white noise.
+        Step counts are drawn uniformly from [STEPS_MIN, STEPS_MAX] each cycle.
         """
         t = self.get_clock().now().nanoseconds * 1e-9
 
         for i in range(NUM_JOINTS):
             if not self._enable[i]:
                 self._step_frequency[i] = 0
+                self._steps[i] = 0
                 continue
 
             # Slow sinusoidal drift + random perturbation (joystick feel)
@@ -145,7 +154,12 @@ class ErraticCommandPublisher(Node):
             freq = max(-MAX_STEP_FREQUENCY, min(MAX_STEP_FREQUENCY, freq))
             self._step_frequency[i] = freq
 
-        self.get_logger().debug(f'[joystick] new freq={self._step_frequency}')
+            # Random step count (always positive; direction is given by freq sign)
+            self._steps[i] = random.randint(STEPS_MIN, STEPS_MAX)
+
+        self.get_logger().debug(
+            f'[joystick] new freq={self._step_frequency}  steps={self._steps}'
+        )
 
     # ------------------------------------------------------------------
     # Timer callbacks
@@ -158,7 +172,7 @@ class ErraticCommandPublisher(Node):
             cmd = JointCommand()
             cmd.joint_id       = i
             cmd.step_frequency = self._step_frequency[i]
-            cmd.steps          = 0          # 0 = run until next command / velocity mode
+            cmd.steps          = self._steps[i]   # random positive int, re-drawn each cycle
             cmd.enable         = self._enable[i]
             msg.commands.append(cmd)
         self._publisher.publish(msg)
