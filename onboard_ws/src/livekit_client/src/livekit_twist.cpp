@@ -26,11 +26,6 @@ LivekitTwist::LivekitTwist(const rclcpp::NodeOptions & options)
         rclcpp::SensorDataQoS(),
         std::bind(&LivekitTwist::imageCallback, this, std::placeholders::_1));
 
-    // Subscription: JointCommand on relative topic "joint_commands" - supports topic remapping
-    joint_cmd_sub_ = create_subscription<rassor_interfaces::msg::JointCommand>(
-        "joint_commands",
-        10,
-        std::bind(&LivekitTwist::jointCommandCallback, this, std::placeholders::_1));
 
     // Timer: drain the command queue at 100 Hz and publish
     dispatch_timer_ = create_wall_timer(
@@ -178,32 +173,5 @@ void LivekitTwist::imageCallback(sensor_msgs::msg::Image::UniquePtr frame) {
     video_source_->captureFrame(vf, capture_opts);
 }
 
-void LivekitTwist::jointCommandCallback(const rassor_interfaces::msg::JointCommand::SharedPtr msg) {
-    livekit::Room* current_room = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(room_mutex_);
-        current_room = room_.get();
-    }
-
-    if (!current_room || !current_room->localParticipant()) {
-        return;
-    }
-
-    JointCommandPacket packet;
-    for (size_t i = 0; i < 8; ++i) {
-        packet.step_frequency[i] = (i < msg->step_frequency.size()) ? msg->step_frequency[i] : 0;
-        packet.enable[i] = (i < msg->enable.size()) ? (msg->enable[i] ? 1 : 0) : 0;
-    }
-
-    std::vector<uint8_t> payload(sizeof(JointCommandPacket));
-    std::memcpy(payload.data(), &packet, sizeof(JointCommandPacket));
-
-    try {
-        current_room->localParticipant()->publishData(payload, true, {}, "joint_commands");
-    } catch (const std::exception& e) {
-        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                             "Failed to publish joint command to LiveKit: %s", e.what());
-    }
-}
 
 RCLCPP_COMPONENTS_REGISTER_NODE(LivekitTwist)

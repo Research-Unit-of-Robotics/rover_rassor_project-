@@ -21,7 +21,6 @@ find_package(rclcpp_components REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
-find_package(rassor_interfaces REQUIRED)
 
 # -----------------------------------------------------------------------------
 # 3. Find LiveKit SDK 
@@ -67,7 +66,6 @@ ament_target_dependencies(livekit_component
   std_msgs
   geometry_msgs
   sensor_msgs
-  rassor_interfaces
 )
 
 target_link_libraries(livekit_component

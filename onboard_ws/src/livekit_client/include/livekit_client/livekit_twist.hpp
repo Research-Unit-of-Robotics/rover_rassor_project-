@@ -7,7 +7,6 @@
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <sensor_msgs/msg/image.hpp>
-#include <rassor_interfaces/msg/joint_command.hpp>
 
 #include "livekit/livekit.h"
 #include "livekit/room.h"
@@ -36,12 +35,10 @@ private:
     void releaseLivekitResources();
     void dispatchCallback();
     void imageCallback(sensor_msgs::msg::Image::UniquePtr frame);
-    void jointCommandCallback(const rassor_interfaces::msg::JointCommand::SharedPtr msg);
 
     // ROS Publishers & Subscriptions
     rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_pub_;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
-    rclcpp::Subscription<rassor_interfaces::msg::JointCommand>::SharedPtr joint_cmd_sub_;
     rclcpp::TimerBase::SharedPtr dispatch_timer_;
     rclcpp::TimerBase::SharedPtr init_timer_;
 
