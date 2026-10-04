@@ -4,10 +4,10 @@
 #include "AS5600.h"
 #include "uros_logger.h"
 #include "driver/rmt_tx.h"
-#include "stepper_motor_encoder.h"
 #include "esp_err.h"
 #include <math.h>
-
+#include "esp_timer.h"
+#include <string.h>
 #define TAG "joint"
 
 #define STEP_MOTOR_RESOLUTION_HZ 1000000 // 1MHz resolution
@@ -17,10 +17,6 @@
 #define DEFAULT_JERK_RATIO 1.0f
 
 static TaskHandle_t s_joint_task_handle = NULL;
-
-void joint_set_task_handle(TaskHandle_t handle) {
-    s_joint_task_handle = handle;
-}
 
 IRAM_ATTR
 static bool joint_rmt_tx_done_cb(rmt_channel_handle_t channel, const rmt_tx_done_event_data_t *edata, void *user_data) {
@@ -35,226 +31,362 @@ static bool joint_rmt_tx_done_cb(rmt_channel_handle_t channel, const rmt_tx_done
     return (high_task_awoken == pdTRUE);
 }
 
+void joint_set_task_handle(TaskHandle_t handle) {
+    ASYNC_SAFE_LOGD(TAG, "Setting joint task handle: %p", handle);
+    s_joint_task_handle = handle;
+}
+
 bool joint_init(robot_joint_t* joint){
     if (joint == NULL) {
+        ASYNC_SAFE_LOGE(TAG, "joint_init called with NULL pointer");
         return false;
     }
 
-    joint->is_ramping = false;
-    joint->ramp_done = false;
-    joint->channel_enabled = false;
+    ASYNC_SAFE_LOGI(TAG, "[%s] Starting joint initialization on GPIO %d", 
+                    joint->name ? joint->name : "unknown", (int)joint->step_pwm_channel);
+    
+    //joint state
+    joint->target_frequency     = 0;
+    joint->target_steps         = 0;
+    joint->enabled              = false;
+    joint->current_position_rad = 0.0f;
+    joint->current_frequency    = 0;
+    joint->current_dir          = true;
+    joint->target_dir           = false;
+    joint->target_enable        = false;
 
+    //RMT state
+    joint->rmt_channel          = NULL;
+    joint->curve_encoder        = NULL;
+    joint->uniform_encoder      = NULL;
+    joint->channel_enabled      = false;
+    joint->curve_sample_payload = 0;
+    memset(&joint->uniform_speed_payload, 0, sizeof(stepper_motor_uniform_payload_t));
+
+    // Ramp state
+    joint->phase                = PHASE_IDLE;
+    joint->ramp_start_time_us   = 0;
+    joint->ramp_start_frequency = 0;
+    joint->ramp_accel_sign      = 0;
+    joint->ramp_done            = false;
+
+    // Motion plan
+    memset(&joint->motion_plan, 0, sizeof(motion_plan_t));
+    
+    if (!set_pin(joint->pcf_en_pin, !joint->enabled)) {
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to set enable via I2C on pin %d", 
+                        joint->name, (int)joint->pcf_en_pin);
+        //return false;
+    }
+
+    // RMT CHANNEL INIT
     rmt_tx_channel_config_t tx_chan_config = {
-        .clk_src = RMT_CLK_SRC_DEFAULT, // select clock source
+        .clk_src = RMT_CLK_SRC_DEFAULT,
         .gpio_num = joint->step_pwm_channel,
         .mem_block_symbols = 64,
         .resolution_hz = STEP_MOTOR_RESOLUTION_HZ,
-        .trans_queue_depth = 10, // set the number of transactions that can be pending in the background
+        .trans_queue_depth = 10,
     };
 
     esp_err_t err = rmt_new_tx_channel(&tx_chan_config, &joint->rmt_channel);
-
     if (err != ESP_OK) {
-        ASYNC_SAFE_LOGE(TAG, "Failed to create RMT channel for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
-        rmt_del_channel(joint->rmt_channel);
-        joint->rmt_channel = NULL;
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to create RMT channel: %s", 
+                        joint->name ? joint->name : "unknown", esp_err_to_name(err));
         return false;
     }
 
     rmt_tx_event_callbacks_t cbs = {
         .on_trans_done = joint_rmt_tx_done_cb,
     };
+    
     err = rmt_tx_register_event_callbacks(joint->rmt_channel, &cbs, joint);
     if (err != ESP_OK) {
-        ASYNC_SAFE_LOGE(TAG, "Failed to register RMT callbacks for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
-        rmt_del_channel(joint->rmt_channel);
-        joint->rmt_channel = NULL;
-        return false;
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to register RMT callbacks: %s", 
+                        joint->name ? joint->name : "unknown", esp_err_to_name(err));
+        goto init_fail; // Use goto for clean error handling/cleanup
     }
 
     stepper_motor_encoder_config_t stepper_config = {
         .resolution = STEP_MOTOR_RESOLUTION_HZ,
     };
     
+    // uniform encoder
     err = rmt_new_stepper_motor_uniform_encoder(&stepper_config, &joint->uniform_encoder);
-
     if (err != ESP_OK) {
-        ASYNC_SAFE_LOGE(TAG, "Failed to create uniform encoder for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
-        rmt_del_channel(joint->rmt_channel);
-        joint->rmt_channel = NULL;
-        return false;
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to create uniform encoder: %s", 
+                        joint->name ? joint->name : "unknown", esp_err_to_name(err));
+        goto init_fail;
     }
 
-    // Allocate memory for the curve encoder ONCE at boot
+    // curve encoder
     err = rmt_new_stepper_motor_curve_encoder(&stepper_config, &joint->curve_encoder);
-
     if (err != ESP_OK) {
-        ASYNC_SAFE_LOGE(TAG, "Failed to create curve encoder for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
-        rmt_del_channel(joint->rmt_channel);
-        joint->rmt_channel = NULL;
-        return false;
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to create curve encoder: %s", 
+                        joint->name ? joint->name : "unknown", esp_err_to_name(err));
+        goto init_fail;
     }
     
-    ASYNC_SAFE_LOGI(TAG, "Initialized RMT TX channel on GPIO %d for joint %s", joint->step_pwm_channel, joint->name ? joint->name : "unknown");
+    ASYNC_SAFE_LOGI(TAG, "[%s] Successfully initialized joint", joint->name ? joint->name : "unknown");
     return true;
+
+init_fail:
+    // Cleanup if any initialization fails halfway through
+    if (joint->uniform_encoder) rmt_del_encoder(joint->uniform_encoder);
+    if (joint->rmt_channel) rmt_del_channel(joint->rmt_channel);
+    joint->uniform_encoder = NULL;
+    joint->rmt_channel = NULL;
+    return false;
 }
 
+// ENCODER
 bool joint_read_position(robot_joint_t* joint){
     //switch mux
     if(!set_i2c_mux_channel(joint->tca_mux_channel)){
-        ASYNC_SAFE_LOGE(TAG, "Failed to set channel: %d", joint->tca_mux_channel);
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to set I2C mux channel: %d", joint->name ? joint->name : "unknown", (int)joint->tca_mux_channel);
         return false;
     }
+    
     // read as5600
     uint16_t raw_angle = read_raw_angle();
     if (raw_angle == AS5600_ERROR_I2C_INIT) {
-        ASYNC_SAFE_LOGE(TAG, "AS5600 I2C not init on mux %d", joint->tca_mux_channel);
+        ASYNC_SAFE_LOGE(TAG, "[%s] AS5600 I2C not init on mux %d", joint->name ? joint->name : "unknown", (int)joint->tca_mux_channel);
         joint->current_position_rad = AS5600_ERROR_I2C_INIT;
         return false;
     } else if (raw_angle == AS5600_ERROR_I2C_READ) {
-        ASYNC_SAFE_LOGE(TAG, "AS5600 I2C read failed on mux %d", joint->tca_mux_channel);
+        ASYNC_SAFE_LOGE(TAG, "[%s] AS5600 I2C read failed on mux %d", joint->name ? joint->name : "unknown", (int)joint->tca_mux_channel);
         joint->current_position_rad = AS5600_ERROR_I2C_READ;
         return false;
     } else {
         joint->current_position_rad = (float)raw_angle * AS5600_RAW_TO_DEGREES;
+        ASYNC_SAFE_LOGD(TAG, "[%s] Position read: raw=%d, rad=%.3f", joint->name ? joint->name : "unknown", (int)raw_angle, joint->current_position_rad);
         return true;
     }
 }
 
-// creates the rmt signal
-bool joint_set_velocity(robot_joint_t* joint, int32_t frequency_hz){
-    ASYNC_SAFE_LOGI(TAG, "Current frequency for %s: %d", joint->name ? joint->name : "unknown", joint->current_frequency);
-    bool target_dir = frequency_hz > 0;
-    uint32_t abs_freq = abs(frequency_hz);
-    uint16_t target_freq = (abs_freq > MAX_FREQUENCY) ? MAX_FREQUENCY : (uint16_t)abs_freq;
-
-    if (target_freq > 0 && target_freq < MIN_FREQ_HZ) target_freq = MIN_FREQ_HZ; 
+// STEPPER MOTOR EXECUTION
+float joint_get_actual_frequency(robot_joint_t* joint) {
+    if (joint->phase == PHASE_IDLE) return 0.0f;
+    if (joint->phase == PHASE_CRUISE) return joint->motion_plan.peak_freq;
     
-    if (target_freq == joint->current_frequency && target_dir == joint->current_dir) return true;
-
-    // Reclaim completed/interrupted descriptors back into READY queue (prevents descriptor leakage)
-    rmt_tx_wait_all_done(joint->rmt_channel, 0);
+    int64_t elapsed_us = esp_timer_get_time() - joint->ramp_start_time_us;
+    float elapsed_s = (float)elapsed_us / 1000000.0f;
     
-    // Reset state machines without deleting memory
-    if (joint->curve_encoder) {
-        rmt_encoder_reset(joint->curve_encoder);
+    // v = v0 + at
+    float estimated_v = joint->ramp_start_frequency + 
+                        (joint->ramp_accel_sign * joint->motion_profile_config.max_acceleration_hz_s * elapsed_s);
+    
+    float target_v = (joint->phase == PHASE_ACCEL) ? joint->motion_plan.peak_freq : joint->motion_plan.end_freq;
+    
+    if ((joint->ramp_accel_sign > 0 && estimated_v > target_v) || //clamp the freq on accel
+        (joint->ramp_accel_sign < 0 && estimated_v < target_v)) { //clamp the freq on decel
+        return target_v;
     }
-    if (joint->uniform_encoder) {
-        rmt_encoder_reset(joint->uniform_encoder);
+    
+    return estimated_v;
+}
+
+bool joint_plan_movement(robot_joint_t* joint, uint32_t displacement_steps, int32_t frequency_hz) {
+    const char* j_name = joint->name ? joint->name : "unknown";
+    ASYNC_SAFE_LOGI(TAG, "[%s] Planning: %lu steps at %ld Hz", j_name, (unsigned long)displacement_steps, (long)frequency_hz);
+
+    float actual_start_freq_mag = joint_get_actual_frequency(joint);
+    float actual_start_freq_signed = joint->current_dir ? actual_start_freq_mag : -actual_start_freq_mag;
+
+    joint->target_steps = displacement_steps;
+    joint->target_frequency = frequency_hz;
+    joint->target_dir = frequency_hz > 0;
+    if (!motion_profile_calculate(&joint->motion_profile_config, actual_start_freq_signed, displacement_steps, (float)frequency_hz, &joint->motion_plan)) {
+        ASYNC_SAFE_LOGE(TAG, "[%s] Math error in motion profile calculation", j_name);
+        return false;
     }
 
-    if (target_freq == 0) {
-        // Actually stop the motor: cancel any in-flight transmission (the uniform
-        // encoder was submitted with loop_count = -1, i.e. it runs forever until
-        // explicitly disabled) and drop the enabled flag so a later non-zero
-        // command can re-enable the channel cleanly.
-        if (joint->channel_enabled) {
-            esp_err_t disable_err = rmt_disable(joint->rmt_channel);
-            if (disable_err != ESP_OK) {
-                ASYNC_SAFE_LOGE(TAG, "Failed to disable RMT channel for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(disable_err));
+    if (joint->phase != PHASE_IDLE && joint->channel_enabled) {
+        ASYNC_SAFE_LOGD(TAG, "[%s] Active movement detected. Soft-aborting RMT...", j_name);
+        if (joint->phase == PHASE_CRUISE) {
+            rmt_stepper_uniform_encoder_abort(joint->uniform_encoder);
+        } else {
+            rmt_stepper_curve_encoder_abort(joint->curve_encoder);
+        }
+        rmt_tx_wait_all_done(joint->rmt_channel, -1);
+    }
+    joint->ramp_done = false;
+    joint->ramp_done = false;
+    joint->phase = PHASE_IDLE; 
+    
+
+    return true;
+}
+
+bool joint_execute_movement(robot_joint_t* joint) {
+    if (!joint) return false;
+    const char* j_name = joint->name ? joint->name : "unknown";
+    ASYNC_SAFE_LOGI(TAG, "[%s] Executing movement, Current phase: %d", j_name, joint->phase);
+
+    if (joint->phase != PHASE_IDLE && !joint->ramp_done) {
+        return true;
+    }
+    joint->ramp_done = false;
+
+    // STATE MACHINE UPDATE
+    switch (joint->phase) {
+    case PHASE_IDLE:
+        if (joint->motion_plan.accel_steps > 0) {
+            joint->phase = PHASE_ACCEL;
+        } else if (joint->motion_plan.cruise_steps > 0) {
+            joint->phase = PHASE_CRUISE;
+        } else if (joint->motion_plan.decel_steps > 0) {
+            joint->phase = PHASE_DECEL;
+        }
+        break;
+    case PHASE_ACCEL:
+        if (joint->motion_plan.cruise_steps > 0) {
+            joint->phase = PHASE_CRUISE;
+        } else if (joint->motion_plan.decel_steps > 0) {
+            joint->phase = PHASE_DECEL;
+        } else {
+            joint->phase = PHASE_IDLE;
+        }
+        break;
+    case PHASE_CRUISE:
+        joint->phase = (joint->motion_plan.decel_steps > 0) ? PHASE_DECEL : PHASE_IDLE;
+        break;
+    case PHASE_DECEL:
+        if (joint->motion_plan.requires_reversal) {
+            joint->motion_plan.requires_reversal = false;
+            joint->current_dir = joint->target_dir;
+
+            if (!set_pin(joint->pcf_dir_pin, joint->current_dir)) {
+                ASYNC_SAFE_LOGE(TAG, "[%s] Failed to flip DIR pin after reversal stop. Aborting.", j_name);
+                joint->phase = PHASE_IDLE;
+                return false;
             }
-            joint->channel_enabled = false;
+            ASYNC_SAFE_LOGI(TAG, "[%s] Stopped for reversal. DIR -> %d. Replanning.", j_name, (int)joint->current_dir);
+
+            if (!joint_plan_movement(joint, joint->target_steps, joint->target_frequency)) {
+                ASYNC_SAFE_LOGE(TAG, "[%s] Replan after reversal failed", j_name);
+                return false;
+            }
+            return joint_execute_movement(joint);
         }
-        joint->current_frequency = 0;
-        joint->current_dir = target_dir;
-        joint->is_ramping = false;
-        return true;  
+        joint->phase = PHASE_IDLE;
+        break;
+    default:
+        break;
     }
 
-    // Direction handling: if direction reversed while moving, start acceleration from MIN_FREQ_HZ
-    bool dir_changed = (target_dir != joint->current_dir && joint->current_frequency > 0);
-    set_pin(joint->pcf_dir_pin, target_dir);
-    joint->current_dir = target_dir;
     
-    uint16_t start_freq = (dir_changed || joint->current_frequency == 0) ? MIN_FREQ_HZ : joint->current_frequency;
 
-    // Enable hardware before pushing queues -- but only if it isn't already
-    // enabled. rmt_enable() returns ESP_ERR_INVALID_STATE when called on a
-    // channel that's already enabled, and since this function runs on every
-    // velocity update (not just the first), calling it unconditionally failed
-    // on every call after the first for every joint.
-    if (!joint->channel_enabled) {
-        esp_err_t enable_err = rmt_enable(joint->rmt_channel);
-        if (enable_err != ESP_OK) {
-            ASYNC_SAFE_LOGE(TAG, "Failed to enable RMT channel for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(enable_err));
-            return false;
-        }
-        joint->channel_enabled = true;
-    }
-
-    esp_err_t err;
-
-    // Only inject an acceleration curve if the frequency is actually changing
-    if (start_freq != target_freq && joint->curve_encoder) {
+    // HARDWARE EXECUTION
+    switch (joint->phase) {
+    case PHASE_ACCEL: {
+        joint_set_enable(joint, true);
         stepper_motor_curve_update_config_t update_config = {
-            .start_freq_hz = start_freq,
-            .end_freq_hz = target_freq,
-            .accel_hz_per_s = DEFAULT_ACCEL_HZ_PER_SEC,
-            .jerk_ratio = DEFAULT_JERK_RATIO,
+            .start_freq_hz = joint->motion_plan.start_freq,
+            .end_freq_hz = joint->motion_plan.peak_freq,
+            .accel_hz_per_s = joint->motion_profile_config.max_acceleration_hz_s,
+            .jerk_ratio = joint->motion_profile_config.jerk_ratio,
+            .max_steps = joint->motion_plan.accel_steps,
         };
 
-        // Mathematically update the fixed block of memory in-place
         rmt_update_stepper_motor_curve_table(joint->curve_encoder, &update_config);
-
-        // Get exact number of points generated by the true kinematics equations
         joint->curve_sample_payload = rmt_stepper_get_active_points(joint->curve_encoder);
 
-        if (joint->curve_sample_payload > 0) {
-            rmt_transmit_config_t tx_curve_config = { .loop_count = 0 };
-            joint->is_ramping = true;
-            joint->current_frequency = target_freq;
+        joint->ramp_start_time_us = esp_timer_get_time();
+        joint->ramp_start_frequency = joint->motion_plan.start_freq;
+        // Direction of freq change. Handles speed-ups (+1) AND speed-downs (-1) during overrides
+        joint->ramp_accel_sign = (joint->motion_plan.peak_freq >= joint->motion_plan.start_freq) ? 1 : -1;
 
-            // Submit ONLY the curve! Do NOT queue uniform behind it to prevent queue accumulation and races!
-            err = rmt_transmit(joint->rmt_channel, joint->curve_encoder, &joint->curve_sample_payload, sizeof(joint->curve_sample_payload), &tx_curve_config);
-            if (err != ESP_OK) {
-                ASYNC_SAFE_LOGE(TAG, "Failed to transmit curve for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
-                joint->is_ramping = false;
-            } else {
-                return true;
-            }
+        if (!joint->channel_enabled) {
+            rmt_enable(joint->rmt_channel);
+            joint->channel_enabled = true;
         }
+        rmt_transmit_config_t tx_cfg = { .loop_count = 0 };
+        esp_err_t err = rmt_transmit(joint->rmt_channel, joint->curve_encoder, &joint->curve_sample_payload, sizeof(joint->curve_sample_payload), &tx_cfg);
+        if (err != ESP_OK) {
+            ASYNC_SAFE_LOGE(TAG, "[%s] rmt_transmit failed in PHASE_ACCEL: %s", j_name, esp_err_to_name(err));
+            return false;
+        }
+        break;
     }
+    case PHASE_CRUISE: {
+        joint_set_enable(joint, true);
+        rmt_stepper_uniform_prepare_payload(joint->uniform_encoder,
+                                            (uint32_t)joint->motion_plan.peak_freq,
+                                            joint->motion_plan.cruise_steps,
+                                            &joint->uniform_speed_payload);
 
-    // Direct uniform continuous step signal (if start_freq == target_freq or curve skipped)
-    rmt_transmit_config_t tx_uniform_config = { .loop_count = -1 };
-    joint->uniform_speed_payload = target_freq;
-    joint->current_frequency = target_freq;
-    joint->is_ramping = false;
-    err = rmt_transmit(joint->rmt_channel, joint->uniform_encoder, &joint->uniform_speed_payload, sizeof(joint->uniform_speed_payload), &tx_uniform_config);
-    if (err != ESP_OK) {
-        ASYNC_SAFE_LOGE(TAG, "Failed to transmit uniform for %s: %s", joint->name ? joint->name : "unknown", esp_err_to_name(err));
-        return false;
+        rmt_encoder_reset(joint->uniform_encoder);
+
+        joint->ramp_start_time_us = esp_timer_get_time();
+        joint->ramp_start_frequency = joint->motion_plan.peak_freq;
+        joint->ramp_accel_sign = 0;
+
+        if (!joint->channel_enabled) {
+            rmt_enable(joint->rmt_channel);
+            joint->channel_enabled = true;
+        }
+        rmt_transmit_config_t tx_cfg = { .loop_count = 0 };
+        rmt_transmit(joint->rmt_channel, joint->uniform_encoder, &joint->uniform_speed_payload, sizeof(joint->uniform_speed_payload), &tx_cfg);
+        break;
+    }
+    case PHASE_DECEL: {
+        joint_set_enable(joint, true);
+        stepper_motor_curve_update_config_t update_config = {
+            .start_freq_hz = joint->motion_plan.peak_freq,
+            .end_freq_hz = joint->motion_plan.end_freq,
+            .accel_hz_per_s = joint->motion_profile_config.max_acceleration_hz_s,
+            .jerk_ratio = joint->motion_profile_config.jerk_ratio,
+            .max_steps = joint->motion_plan.decel_steps,
+        };
+
+        rmt_update_stepper_motor_curve_table(joint->curve_encoder, &update_config);
+        joint->curve_sample_payload = rmt_stepper_get_active_points(joint->curve_encoder);
+
+        joint->ramp_start_time_us = esp_timer_get_time();
+        joint->ramp_start_frequency = joint->motion_plan.peak_freq;
+        joint->ramp_accel_sign = -1;
+
+        if (!joint->channel_enabled) {
+            rmt_enable(joint->rmt_channel);
+            joint->channel_enabled = true;
+        }
+        rmt_transmit_config_t tx_cfg = { .loop_count = 0 };
+        esp_err_t err = rmt_transmit(joint->rmt_channel, joint->curve_encoder, &joint->curve_sample_payload, sizeof(joint->curve_sample_payload), &tx_cfg);
+        if (err != ESP_OK) {
+            ASYNC_SAFE_LOGE(TAG, "[%s] rmt_transmit failed in PHASE_DECEL: %s", j_name, esp_err_to_name(err));
+            return false;
+        }
+        break;
+    }
+    case PHASE_IDLE:
+        if (joint->channel_enabled) {
+            rmt_disable(joint->rmt_channel);
+            joint->channel_enabled = false;
+        }
+        joint->ramp_start_frequency = 0;
+        joint->ramp_accel_sign = 0;
+        joint_set_enable(joint, joint->target_enable);
+        break;
+    default:
+        break;
     }
 
     return true;
 }
 
-void joint_on_ramp_finished(robot_joint_t* joint) {
-    if (!joint || !joint->is_ramping || !joint->ramp_done || !joint->channel_enabled) {
-        return;
-    }
-    joint->is_ramping = false;
-    joint->ramp_done = false;
-
-    // Recycle the completed curve transaction from COMPLETE queue
-    rmt_tx_wait_all_done(joint->rmt_channel, 0);
-
-    // Queue the uniform continuous step signal now that curve has completed
-    rmt_transmit_config_t tx_uniform_config = { .loop_count = -1 };
-    joint->uniform_speed_payload = joint->current_frequency;
-    esp_err_t err = rmt_transmit(joint->rmt_channel, joint->uniform_encoder, 
-                                 &joint->uniform_speed_payload, 
-                                 sizeof(joint->uniform_speed_payload), 
-                                 &tx_uniform_config);
-    if (err != ESP_OK) {
-        ASYNC_SAFE_LOGE(TAG, "Failed to start uniform transmission for %s: %s", 
-                        joint->name ? joint->name : "unknown", esp_err_to_name(err));
-    }
-}
-
 bool joint_set_enable(robot_joint_t* joint, bool enable){
-    if(joint == NULL) return false;
-    set_pin(joint->pcf_en_pin, !enable); //HIGH deactivates the driver
+    if(joint->enabled == enable) return true;
+    
+    if(joint == NULL) {
+        ASYNC_SAFE_LOGE(TAG, "joint_set_enable called with NULL pointer");
+        return false;
+    }
+
+    if (!set_pin(joint->pcf_en_pin, !enable)) { // HIGH deactivates the driver
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to set enable v  %d via I2C", joint->name, (int)joint->pcf_en_pin);
+        return false;
+    }
+    
     joint->enabled = enable;
     return true;
 }

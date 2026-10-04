@@ -3,6 +3,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -18,7 +19,7 @@
 #include "esp32_serial_transport.h"
 
 #include <sensor_msgs/msg/joint_state.h>
-#include <rassor_interfaces/msg/joint_command.h>
+#include <rassor_interfaces/msg/joint_commands.h>
 #include <rosidl_runtime_c/string.h>
 
 #include "AS5600.h"
@@ -26,6 +27,7 @@
 #include "PCF8575.h"
 #include "uros_logger.h"
 #include "joint.h"
+#include "stepper_motor_encoder.h"
 
 #define TAG "main"
 #define COMMAND_TIMEOUT_MS 1000
@@ -34,11 +36,11 @@
 // FreeRTOS task notification bits for joint_task
 #define NOTIFY_VELOCITY  (1 << 0)
 #define NOTIFY_POSITION  (1 << 1)
+#define NOTIFY_RAMP_DONE (1 << 2)
 
 static TaskHandle_t joint_task_handle = NULL;
-
-static size_t uart_port = UART_NUM_0;
 volatile bool agent_connected = false;
+static size_t uart_port = UART_NUM_0;
 
 // LOGGING STUFF
 #define SAFE_LOGE(fmt, ...) \
@@ -48,7 +50,6 @@ volatile bool agent_connected = false;
 #define SAFE_LOGI(fmt, ...) \
     if (agent_connected) { UROS_LOGI(TAG, fmt, ##__VA_ARGS__); } \
     else { ESP_LOGI(TAG, fmt, ##__VA_ARGS__); }
-
 
 #define EXECUTE_EVERY_N_MS(MS, X) do { \
     static volatile int64_t init_sys_time = -1; \
@@ -66,87 +67,69 @@ volatile bool agent_connected = false;
 static volatile int64_t last_command_time_ms = 0;
 static volatile bool watchdog_tripped = false;
 
-// HARDWARE DEFINITION 
+// HARDWARE DEFINITIONS
+#define WHEEL_MIN_SPEED 10
+#define WHEEL_MAX_SPEED 1300
+#define WHEEL_ACCEL 2000
+#define WHEEL_JERK_RATIO 1.0f
 robot_joint_t robot_joints[] = {
     {
-        .name                 = "FR_WHEEL",
-        .tca_mux_channel      = 0,
-        .pcf_en_pin           = 8,
-        .pcf_dir_pin          = 0,
-        .step_pwm_channel     = GPIO_NUM_13,
-        
-        .current_position_rad = 0.0f,
-        .enabled              = false,
-        .current_frequency    = 0,
-        .target_frequency     = 0,
-        .current_dir          = true,
-        
-        .rmt_channel          = NULL,
-        .curve_encoder        = NULL,
-        .uniform_encoder      = NULL,
-        .channel_enabled      = false,
-        .uniform_speed_payload= 0,
-        .curve_sample_payload = 0
+        .name                  = "FR_WHEEL",
+        .tca_mux_channel       = 0,
+        .pcf_en_pin            = 8,
+        .pcf_dir_pin           = 0,
+        .step_pwm_channel      = GPIO_NUM_13,
+        .motion_profile_config = {
+            .min_frequency_hz      = WHEEL_MIN_SPEED,
+            .max_frequency_hz      = WHEEL_MAX_SPEED,
+            .max_acceleration_hz_s = WHEEL_ACCEL,
+            .jerk_ratio            = WHEEL_JERK_RATIO,
+            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS 
+        }
     },
     {
-        .name                 = "FL_WHEEL",
+        .name                  = "FL_WHEEL",
         .tca_mux_channel      = 1,
         .pcf_en_pin           = 8,
         .pcf_dir_pin          = 1,
         .step_pwm_channel     = GPIO_NUM_12,
-        
-        .current_position_rad = 0.0f,
-        .enabled              = false,
-        .current_frequency    = 0,
-        .target_frequency     = 0,
-        .current_dir          = true,
-        
-        .rmt_channel          = NULL,
-        .curve_encoder        = NULL,
-        .uniform_encoder      = NULL,
-        .channel_enabled      = false,
-        .uniform_speed_payload= 0,
-        .curve_sample_payload = 0
-    },{
-        .name                 = "RR_WHEEL",
+        .motion_profile_config = {
+            .min_frequency_hz      = WHEEL_MIN_SPEED,
+            .max_frequency_hz      = WHEEL_MAX_SPEED,
+            .max_acceleration_hz_s = WHEEL_ACCEL,
+            .jerk_ratio            = WHEEL_JERK_RATIO,
+            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS 
+        }
+    },
+    {
+        .name                  = "RR_WHEEL",
         .tca_mux_channel      = 2,
         .pcf_en_pin           = 8,
         .pcf_dir_pin          = 2,
         .step_pwm_channel     = GPIO_NUM_14,
-        
-        .current_position_rad = 0.0f,
-        .enabled              = false,
-        .current_frequency    = 0,
-        .target_frequency     = 0,
-        .current_dir          = true,
-        
-        .rmt_channel          = NULL,
-        .curve_encoder        = NULL,
-        .uniform_encoder      = NULL,
-        .channel_enabled      = false,
-        .uniform_speed_payload= 0,
-        .curve_sample_payload = 0
-    }
-,{
+        .motion_profile_config = {
+            .min_frequency_hz      = WHEEL_MIN_SPEED,
+            .max_frequency_hz      = WHEEL_MAX_SPEED,
+            .max_acceleration_hz_s = WHEEL_ACCEL,
+            .jerk_ratio            = WHEEL_JERK_RATIO,
+            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS 
+        }
+    },
+    {
         .name                 = "RL_WHEEL",
         .tca_mux_channel      = 3,
         .pcf_en_pin           = 8,
         .pcf_dir_pin          = 3,
         .step_pwm_channel     = GPIO_NUM_27,
-        
-        .current_position_rad = 0.0f,
-        .enabled              = false,
-        .current_frequency    = 0,
-        .target_frequency     = 0,
-        .current_dir          = true,
-        
-        .rmt_channel          = NULL,
-        .curve_encoder        = NULL,
-        .uniform_encoder      = NULL,
-        .channel_enabled      = false,
-        .uniform_speed_payload= 0,
-        .curve_sample_payload = 0
-    }
+        .motion_profile_config = {
+            .min_frequency_hz      = WHEEL_MIN_SPEED,
+            .max_frequency_hz      = WHEEL_MAX_SPEED,
+            .max_acceleration_hz_s = WHEEL_ACCEL,
+            .jerk_ratio            = WHEEL_JERK_RATIO,
+            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS 
+        }
+    },
+    
 };
 #define NUM_JOINTS (sizeof(robot_joints) / sizeof(robot_joints[0]))
 
@@ -161,7 +144,8 @@ rcl_publisher_t joint_state_publisher;
 sensor_msgs__msg__JointState joint_states_msg;
 
 rcl_subscription_t command_subscriber;
-rassor_interfaces__msg__JointCommand command_msg;
+rassor_interfaces__msg__JointCommands command_msg;
+rassor_interfaces__msg__JointCommand joint_command_buffer[8];
 
 // STATIC MEMORY ARRAYS
 // Publisher Memory
@@ -169,6 +153,8 @@ rosidl_runtime_c__String joint_name_array[NUM_JOINTS];
 double joint_position_array[NUM_JOINTS];
 double joint_velocity_array[NUM_JOINTS];
 double joint_effort_array[NUM_JOINTS];
+
+static QueueHandle_t command_queue = NULL;
 
 // RECONNECT STATE MACHINE
 typedef enum {
@@ -182,9 +168,16 @@ static agent_state_t state = WAITING_AGENT;
 
 // SAFETY
 static void safety_stop(void) {
-    for (int i = 0; i < NUM_JOINTS; i++) {
-        robot_joints[i].target_frequency = 0;
-        robot_joints[i].enabled = false; 
+    if (command_queue != NULL) {
+        for (uint8_t i = 0; i < NUM_JOINTS; i++) {
+            rassor_interfaces__msg__JointCommand stop_cmd = {
+                .joint_id = i,
+                .step_frequency = 0,
+                .steps = 0,
+                .enable = false
+            };
+            xQueueSend(command_queue, &stop_cmd, 0);
+        }
     }
     watchdog_tripped = true;
     if (joint_task_handle != NULL) {
@@ -224,14 +217,15 @@ void joint_state_timer_callback(rcl_timer_t * timer, int64_t last_call_time, uin
 
 // Subscriber Callback
 void command_callback(const void * msgin) {
-    const rassor_interfaces__msg__JointCommand * msg = (const rassor_interfaces__msg__JointCommand *)msgin;
+    const rassor_interfaces__msg__JointCommands * msg = (const rassor_interfaces__msg__JointCommands *)msgin;
 
     last_command_time_ms = esp_timer_get_time() / 1000;
     watchdog_tripped = false;
 
-    for (size_t i = 0; i < NUM_JOINTS; i++) {
-        robot_joints[i].target_frequency = msg->step_frequency[i];
-        robot_joints[i].enabled = msg->enable[i];
+    if (msg != NULL && command_queue != NULL) {
+        for (size_t i = 0; i < msg->commands.size; i++) {
+            xQueueSend(command_queue, &msg->commands.data[i], 0);
+        }
     }
 
     if (joint_task_handle != NULL) {
@@ -242,23 +236,28 @@ void command_callback(const void * msgin) {
 static bool create_entities(void) {
     allocator = rcl_get_default_allocator();
 
-    if (rclc_support_init(&support, 0, NULL, &allocator) != RCL_RET_OK) return false;
-    if (rclc_node_init_default(&node, "rassor_mcu_node", "", &support) != RCL_RET_OK) return false;
+    if (rclc_support_init(&support, 0, NULL, &allocator) != RCL_RET_OK) {
+        ESP_LOGE(TAG, "rclc_support_init failed");
+        return false;
+    }
+
+    if (rclc_node_init_default(&node, "rassor_mcu_node", "", &support) != RCL_RET_OK) {
+        ESP_LOGE(TAG, "node_init failed"); 
+        return false;
+    }
 
     UROS_INIT_LOGGING(&node);
     rmw_uros_sync_session(1000);
 
-    if (rclc_publisher_init_best_effort(
-            &joint_state_publisher,
-            &node,
-            ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, JointState),
-            "joint_states") != RCL_RET_OK) return false;
+    if (rclc_publisher_init_best_effort(&joint_state_publisher, &node,
+            ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, JointState), "joint_states") != RCL_RET_OK) {
+        ESP_LOGE(TAG, "publisher_init failed"); return false;
+    }
 
-    if (rclc_subscription_init_best_effort(
-            &command_subscriber,
-            &node,
-            ROSIDL_GET_MSG_TYPE_SUPPORT(rassor_interfaces, msg, JointCommand),
-            "joint_commands") != RCL_RET_OK) return false;
+    if (rclc_subscription_init_best_effort(&command_subscriber, &node,
+            ROSIDL_GET_MSG_TYPE_SUPPORT(rassor_interfaces, msg, JointCommands), "joint_commands") != RCL_RET_OK) {
+        ESP_LOGE(TAG, "subscription_init failed"); return false;
+    }
 
     const unsigned int timer_timeout = SUBSCRIBER_TASK_FREQ_MS;
     if (rclc_timer_init_default2(&timer, &support, RCL_MS_TO_NS(timer_timeout),
@@ -278,6 +277,7 @@ static bool create_entities(void) {
 static void destroy_entities(void) {
     rcl_publisher_fini(&joint_state_publisher, &node);
     rcl_subscription_fini(&command_subscriber, &node);
+    
     #if CONFIG_SAFE_LOG_LEVEL > 0
         extern rcl_publisher_t log_publisher; 
         rcl_publisher_fini(&log_publisher, &node); 
@@ -294,6 +294,10 @@ static void destroy_entities(void) {
 }
 
 static void bind_message_memory(void) {
+    command_msg.commands.data = joint_command_buffer;
+    command_msg.commands.capacity = 8;
+    command_msg.commands.size = 0;
+
     joint_states_msg.header.frame_id.data = (char *)"";
     joint_states_msg.header.frame_id.size = 0;
     joint_states_msg.header.frame_id.capacity = 1;
@@ -343,6 +347,7 @@ void micro_ros_task(void * arg) {
                     SAFE_LOGI("Agent connected");
                 } else {
                     destroy_entities();
+                    vTaskDelay(pdMS_TO_TICKS(500)); // avoid spamming retries
                     state = WAITING_AGENT;
                 }
                 break;
@@ -363,11 +368,11 @@ void micro_ros_task(void * arg) {
                     if (ret != RCL_RET_OK && ret != RCL_RET_TIMEOUT) {
                         state = AGENT_DISCONNECTED;
                     } else {
-                        check_command_watchdog();
-                        }
+                        //check_command_watchdog();
                     }
-                    break;
                 }
+                break;
+            }
             case AGENT_DISCONNECTED:
                 safety_stop();
                 destroy_entities();
@@ -416,25 +421,45 @@ void joint_task(void * arg) {
 
             if (notification_value & NOTIFY_POSITION) {
                 for (int i = 0; i < NUM_JOINTS; i++) {
-                    joint_read_position(&robot_joints[i]);
+                    //joint_read_position(&robot_joints[i]);
                 }
             }
 
             if (notification_value & NOTIFY_VELOCITY) {
-                for (int i = 0; i < NUM_JOINTS; i++) {
-                    if(robot_joints[i].enabled){
-                        joint_set_enable(&robot_joints[i], true);
-                        joint_set_velocity(&robot_joints[i], robot_joints[i].target_frequency);
-                    }else {
-                        joint_set_velocity(&robot_joints[i], 0);
-                        joint_set_enable(&robot_joints[i], false);
+                if (command_queue != NULL) {
+                    rassor_interfaces__msg__JointCommand cmd;
+                    
+                    // Process ALL pending commands in the queue
+                    while (xQueueReceive(command_queue, &cmd, 0) == pdTRUE) {
+                        if (cmd.joint_id < NUM_JOINTS) {
+                            robot_joint_t* joint = &robot_joints[cmd.joint_id];
+                            
+                            joint->target_frequency = cmd.step_frequency;
+                            joint->target_steps = cmd.steps;
+                            joint->target_enable = cmd.enable;
+                            ASYNC_SAFE_LOGI(TAG, "Received command: joint ID %d, Target Steps: %lu, Target Frequency: %.1f Hz , Enabled: %d", cmd.joint_id, (unsigned long)joint->target_steps, (double)joint->target_frequency, cmd.enable);
+
+                            bool plan_success = false;
+                            if (cmd.enable && cmd.step_frequency != 0) {
+                                plan_success = joint_plan_movement(joint, joint->target_steps, joint->target_frequency);
+                            } else {
+                                plan_success = joint_plan_movement(joint, 0, 0); 
+                            }
+                            if (plan_success) {
+                                joint_execute_movement(joint);
+                            } else {
+                                ASYNC_SAFE_LOGE(TAG, "Failed to plan movement for Joint %d. Dropping command.", cmd.joint_id);
+                            }
+                        }
                     }
                 }
             }
 
             if (notification_value & NOTIFY_RAMP_DONE) {
                 for (int i = 0; i < NUM_JOINTS; i++) {
-                    joint_on_ramp_finished(&robot_joints[i]);
+                    if (robot_joints[i].ramp_done) {
+                        joint_execute_movement(&robot_joints[i]);
+                    }
                 }
             }
         }
@@ -458,6 +483,11 @@ void app_main(void) {
     #if CONFIG_SAFE_LOG_LEVEL > 0
         init_microros_log_queue();
     #endif
+
+    command_queue = xQueueCreate(16, sizeof(rassor_interfaces__msg__JointCommand));
+    if (command_queue == NULL) {
+        ESP_LOGE(TAG, "Failed to create command_queue");
+    }
 
     xTaskCreate(joint_task, "joint_task", 4096, NULL, 6, &joint_task_handle);
     xTaskCreate(micro_ros_task, "uros_task", 20000, NULL, 5, NULL);
