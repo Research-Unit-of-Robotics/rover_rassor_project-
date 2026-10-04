@@ -9,13 +9,14 @@
 #define UART_CTS  (CONFIG_MICROROS_UART_CTS)
 
 // --- micro-ROS Transports ---
-#define UART_BUFFER_SIZE (512)
+#define UART_BUFFER_SIZE (2048)
+#define BAUD_RATE (921600)
 
 bool esp32_serial_open(struct uxrCustomTransport * transport){
     size_t * uart_port = (size_t*) transport->args;
 
     uart_config_t uart_config = {
-        .baud_rate = 115200,
+        .baud_rate = BAUD_RATE,
         .data_bits = UART_DATA_8_BITS,
         .parity    = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,

@@ -100,7 +100,7 @@ def generate_launch_description():
         executable='micro_ros_agent',
         name='micro_ros_agent',
         output='screen',
-        arguments=['serial', '--dev', '/dev/ttyUSB0'] 
+        arguments=['serial', '--dev', '/dev/ttyUSB0', "-b", "921600"] 
     )
 
     pkg_rassor_bringup = get_package_share_directory('rassor_bringup')
