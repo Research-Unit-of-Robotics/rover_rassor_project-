@@ -1,0 +1,42 @@
+/**:
+  ros__parameters:
+
+    # -------------------------------------------------------------------------
+    # Mechanical parameters
+    # -------------------------------------------------------------------------
+    wheel_radius: 0.15       # metres — nominal wheel outer radius
+    track_width: 0.4545      # metres — lateral distance between left & right contact patches
+    steps_per_rev: 200       # full steps per motor revolution (before gearbox)
+    gear_ratio: 16.0         # planetary gearbox reduction (16:1)
+
+    # -------------------------------------------------------------------------
+    # Velocity limits
+    # -------------------------------------------------------------------------
+    max_linear_vel: 0.5      # m/s — scales the normalised cmd_vel linear.x input
+    max_angular_vel: 1.0     # rad/s — scales the normalised cmd_vel angular.z input
+    max_step_frequency: 1300.0  # steps/s — hard cap; commands are clamped to this
+
+    # -------------------------------------------------------------------------
+    # Step-count budget per command cycle
+    # -------------------------------------------------------------------------
+    # The MCU executes exactly `steps` pulses at `step_frequency` Hz and then
+    # stops unless a new command arrives.  Set this large enough that the motor
+    # stays in cruise between consecutive commands (published at ~100 Hz, i.e.
+    # one command every 10 ms).
+    #
+    # Sizing guidance:
+    #   cruise_steps = step_frequency [steps/s] × command_period [s]
+    #               ≈ 1300 steps/s × 0.010 s  ≈ 13 steps minimum to coast.
+    #
+    # A safety margin of ×5 (65 steps) comfortably covers jitter and short
+    # network hiccups without introducing noticeable lag on direction reversal.
+    # Increase further (e.g. 200) if you want the motor to keep spinning for
+    # ~150 ms after the last command — useful on lossy links.
+    #
+    # Default: 100 steps  (~77 ms coast time at max frequency, ~3× command period)
+    steps_per_command: 100
+
+    # -------------------------------------------------------------------------
+    # Energy-saving / idle behaviour
+    # -------------------------------------------------------------------------
+    idle_timeout_s: 0.5      # seconds of silence before wheel drivers are disabled

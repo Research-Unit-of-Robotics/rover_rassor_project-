@@ -123,12 +123,19 @@ def generate_launch_description():
         ]
     )
     
-    # Kinematics bridge — converts TwistStamped → JointCommand for Micro-ROS
+    kinematics_config = os.path.join(
+        pkg_rassor_bringup,
+        'config',
+        'rassor_kinematics.yaml',
+    )
+
+    # Kinematics bridge — converts TwistStamped → JointCommands for Micro-ROS
     kinematics_node = Node(
         package='rassor_kinematics',
         executable='rassor_kinematics_node',
         name='rassor_kinematics',
         output='screen',
+        parameters=[kinematics_config],
     )
 
     return LaunchDescription([

@@ -12,8 +12,6 @@
   <maintainer email="josjacrosales@gmail.com">user</maintainer>
   <license>Apache-2.0</license>
 
-  <buildtool_depend>ament_python</buildtool_depend>
-
   <depend>rclpy</depend>
   <depend>geometry_msgs</depend>
   <depend>rassor_interfaces</depend>
