@@ -38,7 +38,7 @@ import math
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import TwistStamped
-from common_msgs.msg import JointCommand, JointCommands
+from rassor_interfaces.msg import JointCommand, JointCommands
 
 # ---------------------------------------------------------------------------
 # Joint index constants — keep in sync with MCU firmware robot_joints[]
