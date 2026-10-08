@@ -17,26 +17,6 @@
     max_step_frequency: 1300.0  # steps/s — hard cap; commands are clamped to this
 
     # -------------------------------------------------------------------------
-    # Step-count budget per command cycle
-    # -------------------------------------------------------------------------
-    # The MCU executes exactly `steps` pulses at `step_frequency` Hz and then
-    # stops unless a new command arrives.  Set this large enough that the motor
-    # stays in cruise between consecutive commands (published at ~100 Hz, i.e.
-    # one command every 10 ms).
-    #
-    # Sizing guidance:
-    #   cruise_steps = step_frequency [steps/s] × command_period [s]
-    #               ≈ 1300 steps/s × 0.010 s  ≈ 13 steps minimum to coast.
-    #
-    # A safety margin of ×5 (65 steps) comfortably covers jitter and short
-    # network hiccups without introducing noticeable lag on direction reversal.
-    # Increase further (e.g. 200) if you want the motor to keep spinning for
-    # ~150 ms after the last command — useful on lossy links.
-    #
-    # Default: 100 steps  (~77 ms coast time at max frequency, ~3× command period)
-    steps_per_command: 100
-
-    # -------------------------------------------------------------------------
     # Energy-saving / idle behaviour
     # -------------------------------------------------------------------------
     idle_timeout_s: 0.5      # seconds of silence before wheel drivers are disabled

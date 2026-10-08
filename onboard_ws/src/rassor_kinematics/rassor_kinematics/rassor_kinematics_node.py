@@ -3,19 +3,17 @@
 rassor_kinematics_node — RASSOR joint kinematics bridge.
 
 Subscribes to a TwistStamped velocity command and publishes a
-common_msgs/msg/JointCommands (an array of common_msgs/msg/JointCommand)
+rassor_interfaces/msg/JointCommands (an array of rassor_interfaces/msg/JointCommand)
 to the Micro-ROS agent.
 
 Each JointCommand in the array carries:
   • joint_id       — index in the MCU's robot_joints[] array
   • step_frequency — signed Hz target (sign = direction)
-  • steps          — number of steps to execute before stopping
+  • steps          — 0 for continuous velocity control, >0 for position control
   • enable         — true = drive, false = lock/disable
 
-The ``steps`` field is sized so the motor stays at cruise speed until the
-next command arrives.  At 100 Hz the command period is 10 ms; the default
-``steps_per_command`` of 100 provides ~77 ms of coasting headroom at max
-frequency (see rassor_kinematics.yaml for the full sizing rationale).
+By sending steps = 0 with a non-zero step_frequency, the MCU will run the 
+motors continuously until a new command or a stop command (0 Hz) is received.
 
 Joint slot mapping (mirrors MCU firmware robot_joints[] index):
   0  Front-Right wheel
@@ -73,10 +71,6 @@ class RassorKinematics(Node):
         self.declare_parameter('gear_ratio', 16.0)             # 16:1 planetary gearbox
         self.declare_parameter('max_linear_vel', 0.5)          # m/s
         self.declare_parameter('max_angular_vel', 1.0)         # rad/s
-        # Steps per command — how many steps the MCU executes before stopping
-        # if no new command arrives.  Must be large enough to coast through one
-        # full command period (10 ms at 100 Hz).  See YAML for sizing notes.
-        self.declare_parameter('steps_per_command', 100)
 
         self._wheel_radius = self.get_parameter('wheel_radius').value
         self._track_width = self.get_parameter('track_width').value
@@ -86,7 +80,6 @@ class RassorKinematics(Node):
         self._gear_ratio = self.get_parameter('gear_ratio').value
         self._max_linear_vel = self.get_parameter('max_linear_vel').value
         self._max_angular_vel = self.get_parameter('max_angular_vel').value
-        self._steps_per_command = self.get_parameter('steps_per_command').value
 
         # Precompute: steps_per_rev * gear_ratio / (2π * radius)  [steps / metre]
         self._steps_per_metre = (
@@ -133,8 +126,8 @@ class RassorKinematics(Node):
             f'RassorKinematics node started '
             f'(wheel_radius={self._wheel_radius} m, '
             f'track_width={self._track_width} m, '
-            f'steps_per_command={self._steps_per_command}, '
-            f'idle_timeout={self._idle_timeout_s} s).'
+            f'idle_timeout={self._idle_timeout_s} s, '
+            f'mode=Continuous Velocity Control).'
         )
 
         achievable = self._max_step_frequency / self._steps_per_metre
@@ -198,7 +191,7 @@ class RassorKinematics(Node):
     # ------------------------------------------------------------------
 
     def _cmd_vel_callback(self, msg: TwistStamped) -> None:
-        """Compute wheel step frequencies and publish a JointCommands message."""
+        """Compute wheel step frequencies and publish a continuous velocity command."""
         v_x = msg.twist.linear.x * self._max_linear_vel
         omega_z = msg.twist.angular.z * self._max_angular_vel
 
@@ -221,23 +214,22 @@ class RassorKinematics(Node):
         for idx in WHEEL_INDICES:
             self._enable[idx] = True
 
-        # Build sparse JointCommands array — only the four wheel joints
+        # Build sparse JointCommands array — only the four wheel joints.
+        # Passing 0 for steps triggers continuous velocity mode on the MCU.
         commands_msg = JointCommands()
         commands_msg.commands = [
             self._make_joint_command(
-                IDX_FL_WHEEL, left_freq,  self._steps_per_command, self._enable[IDX_FL_WHEEL]
+                IDX_FL_WHEEL, left_freq,  0, self._enable[IDX_FL_WHEEL]
             ),
             self._make_joint_command(
-                IDX_RL_WHEEL, left_freq,  self._steps_per_command, self._enable[IDX_RL_WHEEL]
+                IDX_RL_WHEEL, left_freq,  0, self._enable[IDX_RL_WHEEL]
             ),
             self._make_joint_command(
-                IDX_FR_WHEEL, right_freq, self._steps_per_command, self._enable[IDX_FR_WHEEL]
+                IDX_FR_WHEEL, right_freq, 0, self._enable[IDX_FR_WHEEL]
             ),
             self._make_joint_command(
-                IDX_RR_WHEEL, right_freq, self._steps_per_command, self._enable[IDX_RR_WHEEL]
+                IDX_RR_WHEEL, right_freq, 0, self._enable[IDX_RR_WHEEL]
             ),
-            # TODO: add shoulder commands (indices 4-5)
-            # TODO: add drum commands    (indices 6-7)
         ]
         self._publisher.publish(commands_msg)
 
@@ -247,7 +239,7 @@ class RassorKinematics(Node):
     def _idle_callback(self) -> None:
         """
         Called when no cmd_vel has been received for ``idle_timeout_s`` seconds.
-        Disables wheel drivers to save energy.
+        Disables wheel drivers to save energy and safely decelerates motors.
         """
         self.get_logger().info('Idle timeout — disabling wheel drivers to save energy.')
 
@@ -255,6 +247,7 @@ class RassorKinematics(Node):
             self._enable[idx] = False
 
         # Publish zero-frequency disable commands for all four wheels
+        # step_frequency = 0 and steps = 0 triggers a decel-to-stop on the MCU
         commands_msg = JointCommands()
         commands_msg.commands = [
             self._make_joint_command(idx, 0, 0, False)
