@@ -28,27 +28,25 @@ def generate_launch_description():
                 plugin='realsense2_camera::RealSenseNodeFactory',
                 name='camera',
                 parameters=[{
-                    # --- Required sensors ---
                     'enable_color': True,
                     'enable_depth': True,
                     'enable_accel': True,
                     'enable_gyro': True,
 
-                    # --- Disable unused streams ---
+                    'unite_imu_method': 1, 
+                    'rgb_camera.profile': '640x480x15',
+                    'depth_module.profile': '640x480x15',
+
                     'enable_infra': False,
+                    'enable_infra1': False,
+                    'enable_infra2': False,
                     'enable_confidence': False,
 
-                    # --- Stream profiles ---
-                    'rgb_camera.profile': '1280x720x15',
-                    'depth_module.profile': '1024x768x15',
-
-                    # --- QoS ---
                     'color_qos': 'SENSOR_DATA',
                     'depth_qos': 'SENSOR_DATA',
                     'gyro_qos': 'SENSOR_DATA',
                     'accel_qos': 'SENSOR_DATA',
-
-                    # --- Disable all post-processing ---
+                    
                     'align_depth.enable': False,
                     'pointcloud.enable': False,
                     'colorizer.enable': False,
@@ -59,13 +57,8 @@ def generate_launch_description():
                     'disparity_filter.enable': False,
                     'disparity_to_depth.enable': False,
                     'hdr_merge.enable': False,
-                    'filter_by_sequence_id.enable': False,
-                    'motion_module.enable_motion_correction': False,
 
-                    # --- Synchronization ---
                     'enable_sync': False,
-
-                    # --- Don't publish TF ---
                     'publish_tf': False,
                     'publish_odom_tf': False,
                     'tf_publish_rate': 0.0,
