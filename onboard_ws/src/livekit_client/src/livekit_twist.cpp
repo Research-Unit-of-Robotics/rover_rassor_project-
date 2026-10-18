@@ -2,59 +2,106 @@
 #include "livekit_client/command_dispatcher.hpp"
 #include "livekit_client/latency_manager.hpp"
 #include "livekit_client/room_delegate.hpp"
+#include "rover_payload.pb.h"
 
+#include <string>
 #include <cstring>
+#include <mutex>
+#include <lz4.h>
+
 #include <rclcpp_components/register_node_macro.hpp>
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ROS 2 Node  –  LivekitTwist
-// ─────────────────────────────────────────────────────────────────────────────
+/*
+ * ── Header changes required (livekit_twist.hpp) ──────────────────────────────
+ *
+ *   std::thread                         connect_thread_;
+ *   std::atomic<bool>                   shutting_down_{false};
+ *   std::atomic<bool>                   config_ready_{false};   // replaces config_sent_
+ *   rclcpp::TimerBase::SharedPtr        config_timer_;
+ *   std::vector<uint8_t>                config_payload_;
+ *   int                                 video_width_, video_height_;
+ *
+ *   void connectAndPublish();           // runs on connect_thread_
+ *   void buildConfigPayload(const std::vector<std::string>&);
+ *
+ *   Remove: init_timer_, publishRobotConfigOnce, config_sent_
+ *   Keep:   room_, lk_delegate_, video_source_, video_track_,
+ *           depth_track_, telemetry_track_, config_track_ (all guarded by room_mutex_)
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+
+inline uint64_t toMicroseconds(const builtin_interfaces::msg::Time & stamp) {
+    return static_cast<uint64_t>(stamp.sec) * 1'000'000ULL +
+           static_cast<uint64_t>(stamp.nanosec) / 1'000ULL;
+}
+
 LivekitTwist::LivekitTwist(const rclcpp::NodeOptions & options)
 : Node("livekit_node", options),
   dispatcher_(std::make_shared<CommandDispatcher>()),
-  latency_mgr_(std::make_shared<LatencyManager>())
+  latency_mgr_(std::make_shared<LatencyManager>()),
+  telemetry_seq_(0),
+  depth_seq_(0)
 {
     declare_parameter<std::string>("livekit_url", "");
     declare_parameter<std::string>("livekit_token", "");
 
-    // Publisher: TwistStamped on relative topic "cmd_vel" (depth 10) - supports topic remapping
+    declare_parameter<int>("video_width", 640);
+    declare_parameter<int>("video_height", 480);
+    declare_parameter<int>("video_max_bitrate_kbps", 1500);
+    declare_parameter<double>("video_max_fps", 20.0);
+    video_width_  = get_parameter("video_width").as_int();
+    video_height_ = get_parameter("video_height").as_int();
+
     cmd_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>("cmd_vel", 10);
 
-    // Subscription: 0-copy video input on relative topic "image_raw" - supports topic remapping
+    rclcpp::SubscriptionOptions sub_options;
+    sub_options.use_intra_process_comm = rclcpp::IntraProcessSetting::Enable;
+
     image_sub_ = create_subscription<sensor_msgs::msg::Image>(
-        "image_raw",
-        rclcpp::SensorDataQoS(),
-        std::bind(&LivekitTwist::imageCallback, this, std::placeholders::_1));
+        "image_raw", rclcpp::QoS(1).best_effort(),
+        std::bind(&LivekitTwist::imageCallback, this, std::placeholders::_1),
+        sub_options);
 
+    depth_sub_ = create_subscription<sensor_msgs::msg::Image>(
+        "depth/image_rect_raw", rclcpp::QoS(1).best_effort(),
+        std::bind(&LivekitTwist::depthCallback, this, std::placeholders::_1),
+        sub_options);
 
-    // Timer: drain the command queue at 100 Hz and publish
+    imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
+        "imu", rclcpp::SensorDataQoS(),
+        std::bind(&LivekitTwist::imuCallback, this, std::placeholders::_1),
+        sub_options);
+
+    joint_state_sub_ = create_subscription<sensor_msgs::msg::JointState>(
+        "joint_states", rclcpp::SensorDataQoS(),
+        std::bind(&LivekitTwist::jointStateCallback, this, std::placeholders::_1),
+        sub_options);
+
     dispatch_timer_ = create_wall_timer(
         std::chrono::milliseconds(10),
         std::bind(&LivekitTwist::dispatchCallback, this));
 
-    // Timer: One-shot initialization to connect to LiveKit without blocking component load
-    init_timer_ = create_wall_timer(
-        std::chrono::milliseconds(100),
-        std::bind(&LivekitTwist::initLiveKit, this));
+    config_timer_ = create_wall_timer(std::chrono::seconds(1), [this] {
+        if (!config_ready_) return;
+        std::shared_ptr<livekit::LocalDataTrack> track;
+        { std::lock_guard<std::mutex> l(room_mutex_); track = config_track_; }
+        if (track) track->tryPush(config_payload_.data(), config_payload_.size());
+    });
 
-    RCLCPP_INFO(get_logger(), "LivekitTwist node loaded.");
+    connect_thread_ = std::thread([this] { connectAndPublish(); });
+
+    RCLCPP_INFO(get_logger(), "LivekitTwist node loaded with Protobuf telemetry pipeline.");
 }
 
 LivekitTwist::~LivekitTwist() {
     RCLCPP_INFO(get_logger(), "Shutting down LivekitTwist node...");
+    shutting_down_ = true;
+    if (connect_thread_.joinable()) connect_thread_.join();
 
-    // 1. MUST release video sources/tracks BEFORE the room is destroyed.
     releaseLivekitResources();
 
-    // 2. Stop receiving callbacks during teardown
-    if (room_) {
-        room_->setDelegate(nullptr);
-    }
-
-    // 3. Destroy the room object
+    if (room_) room_->setDelegate(nullptr);
     room_.reset();
-
-    // 4. Tear down LiveKit core globally
     livekit::shutdown();
 }
 
@@ -62,116 +109,261 @@ void LivekitTwist::enqueueCommand(const RoverCommand& cmd) {
     dispatcher_->enqueue(cmd);
 }
 
-void LivekitTwist::initLiveKit() {
-    init_timer_->cancel(); // Fire only once
 
-    std::string url   = get_parameter("livekit_url").as_string();
-    std::string token = get_parameter("livekit_token").as_string();
+void LivekitTwist::connectAndPublish() {
+    const std::string url   = get_parameter("livekit_url").as_string();
+    const std::string token = get_parameter("livekit_token").as_string();
 
     if (url.empty() || token.empty()) {
-        RCLCPP_WARN(get_logger(), "Parameters 'livekit_url' and 'livekit_token' are required to connect to LiveKit.");
+        RCLCPP_WARN(get_logger(), "Parameters 'livekit_url' and 'livekit_token' are required.");
         return;
     }
 
-    // Initialize LiveKit SDK
-    livekit::initialize(livekit::LogLevel::Info, livekit::LogSink::kConsole);
+    livekit::initialize();
+    livekit::setLogLevel(livekit::LogLevel::Info);
 
     lk_delegate_ = std::make_shared<RobotRoomDelegate>(this);
-    room_ = std::make_unique<livekit::Room>();
-    room_->setDelegate(lk_delegate_.get());
+    auto room = std::make_unique<livekit::Room>();
+    room->setDelegate(lk_delegate_.get());
 
     livekit::RoomOptions options;
     options.auto_subscribe = true;
     options.dynacast       = false;
 
     RCLCPP_INFO(get_logger(), "Connecting to LiveKit: %s", url.c_str());
+    try {
+        if (!room->connect(url, token, options)) {
+            RCLCPP_FATAL(get_logger(), "Failed to connect to LiveKit room (returned false).");
+            return;
+        }
+    } catch (const std::exception& e) {
+        RCLCPP_FATAL(get_logger(), "LiveKit connection threw an exception: %s", e.what());
+        return;
+    }
+    if (shutting_down_) return;
 
-    if (!room_->Connect(url, token, options)) {
-        RCLCPP_FATAL(get_logger(), "Failed to connect to LiveKit room.");
+    auto info = room->roomInfo();
+    RCLCPP_INFO(get_logger(), "Connected to room '%s' participants=%d",
+                info.name.c_str(), info.num_participants);
+
+    auto lp = room->localParticipant().lock();
+    if (!lp) {
+        RCLCPP_FATAL(get_logger(), "No local participant after connect.");
         return;
     }
 
-    auto info = room_->room_info();
-    RCLCPP_INFO(get_logger(), "Connected to room '%s' participants=%d", info.name.c_str(), info.num_participants);
+    // Video track
+    auto source = std::make_shared<livekit::VideoSource>(video_width_, video_height_);
+    auto vtrack = livekit::LocalVideoTrack::createLocalVideoTrack("camera", source);
+
+    livekit::VideoEncodingOptions enc;
+    enc.max_bitrate   = static_cast<std::uint64_t>(get_parameter("video_max_bitrate_kbps").as_int()) * 1000ULL;
+    enc.max_framerate = get_parameter("video_max_fps").as_double();
+
+    livekit::TrackPublishOptions opts;
+    opts.source         = livekit::TrackSource::SOURCE_CAMERA;
+    opts.video_codec    = livekit::VideoCodec::VP8;   
+    opts.simulcast      = false;                      
+    opts.video_encoding = enc;
+
+    try {
+        lp->publishTrack(vtrack, opts);   
+    } catch (const std::exception& e) {
+        RCLCPP_FATAL(get_logger(), "publishTrack failed: %s", e.what());
+        return;
+    }
+
+    // Data tracks
+    auto res_depth     = lp->publishDataTrack("depth");
+    auto res_telemetry = lp->publishDataTrack("joint_state");
+    auto res_config    = lp->publishDataTrack("config");
+    if (!res_depth || !res_telemetry || !res_config) {
+        RCLCPP_ERROR(get_logger(), "One or more data tracks failed to publish.");
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(room_mutex_);
+        room_            = std::move(room);
+        video_source_    = source;
+        video_track_     = vtrack;
+        depth_track_     = res_depth     ? res_depth.value()     : nullptr;
+        telemetry_track_ = res_telemetry ? res_telemetry.value() : nullptr;
+        config_track_    = res_config    ? res_config.value()    : nullptr;
+    }
+    RCLCPP_INFO(get_logger(), "Published video track %dx%d and data tracks.",
+                video_width_, video_height_);
 }
 
 void LivekitTwist::releaseLivekitResources() {
     std::lock_guard<std::mutex> lock(room_mutex_);
     video_track_.reset();
     video_source_.reset();
+    depth_track_.reset();
+    telemetry_track_.reset();
+    config_track_.reset();
 }
 
 void LivekitTwist::dispatchCallback() {
     RoverCommand cmd;
     while (dispatcher_->dequeue(cmd)) {
         uint32_t latency = latency_mgr_->calculateOneWayLatency(cmd.timestamp);
-
-        RCLCPP_INFO(get_logger(),
-                    "Dispatching cmd | x=%.3f  angular_z=%.3f  latency=%u ms",
-                    cmd.x, cmd.y, latency);
-
+        (void)latency;
         geometry_msgs::msg::TwistStamped twist;
-        twist.header.stamp    = now();           // ROS time
+        twist.header.stamp    = now();
         twist.header.frame_id = "base_link";
         twist.twist.linear.x  = static_cast<double>(cmd.x);
         twist.twist.angular.z = static_cast<double>(cmd.y);
-
         cmd_pub_->publish(twist);
     }
 }
 
-void LivekitTwist::imageCallback(sensor_msgs::msg::Image::UniquePtr frame) {
-    livekit::Room* current_room = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(room_mutex_);
-        current_room = room_.get();
+void LivekitTwist::buildConfigPayload(const std::vector<std::string>& joint_names) {
+    rover::protocol::RobotConfig config;
+    config.set_schema_version(1);
+    config.set_imu_frame_id("imu_link");
+    for (const auto& name : joint_names) config.add_joint_names(name);
 
-        // Lazy-init: create source + publish track on the first frame
-        if (!video_source_ && current_room && current_room->localParticipant()) {
-            video_source_ = std::make_shared<livekit::VideoSource>(frame->width, frame->height);
-            auto track = livekit::LocalVideoTrack::createLocalVideoTrack("camera", video_source_);
-
-            livekit::TrackPublishOptions opts;
-            opts.source = livekit::TrackSource::SOURCE_CAMERA;
-
-            current_room->localParticipant()->publishTrack(track, opts);
-            video_track_ = track;
-
-            RCLCPP_INFO(get_logger(), "Published video track | %ux%u encoding=%s",
-                        frame->width, frame->height, frame->encoding.c_str());
-        }
+    for (int i = 0; i < 9; ++i) {
+        config.add_imu_orientation_cov(i % 4 == 0 ? 0.01  : 0.0);
+        config.add_imu_angular_vel_cov(i % 4 == 0 ? 0.001 : 0.0);
+        config.add_imu_linear_acc_cov(i % 4 == 0 ? 0.01  : 0.0);
     }
 
-    if (!video_source_) return; // room not set/connected yet
+    config_payload_.resize(config.ByteSizeLong());
+    config.SerializeToArray(config_payload_.data(), static_cast<int>(config_payload_.size()));
+    config_ready_ = true;   // the 1 Hz timer starts sending it
+}
 
-    livekit::VideoBufferType buf_type;
-    if      (frame->encoding == "rgba8")  buf_type = livekit::VideoBufferType::RGBA;
-    else if (frame->encoding == "bgra8")  buf_type = livekit::VideoBufferType::BGRA;
-    else if (frame->encoding == "rgb8")   buf_type = livekit::VideoBufferType::RGB24;
-    else {
+
+// Callbacks
+
+void LivekitTwist::imageCallback(sensor_msgs::msg::Image::UniquePtr frame) {
+    if (!frame) return;
+
+    std::shared_ptr<livekit::VideoSource> source;
+    { std::lock_guard<std::mutex> l(room_mutex_); source = video_source_; }
+    if (!source) return;   
+
+    if (static_cast<int>(frame->width)  != video_width_ ||
+        static_cast<int>(frame->height) != video_height_) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                            "Unsupported encoding '%s' — dropping frame.",
-                            frame->encoding.c_str());
+            "Frame %ux%u != configured %dx%d, dropped (set video_width/video_height)",
+            frame->width, frame->height, video_width_, video_height_);
         return;
     }
 
-    // Zero-copy: move image buffer directly into livekit::VideoFrame
-    livekit::VideoFrame vf(
-        static_cast<int>(frame->width),
-        static_cast<int>(frame->height),
-        buf_type,
-        std::move(frame->data));
-
-    const int64_t ts_us =
-        static_cast<int64_t>(frame->header.stamp.sec)  * 1'000'000LL +
-        static_cast<int64_t>(frame->header.stamp.nanosec) / 1'000LL;
+    livekit::VideoBufferType buf_type;
+    if      (frame->encoding == "rgba8") buf_type = livekit::VideoBufferType::RGBA;
+    else if (frame->encoding == "bgra8") buf_type = livekit::VideoBufferType::BGRA;
+    else if (frame->encoding == "rgb8")  buf_type = livekit::VideoBufferType::RGB24;
+    else return;
 
     livekit::VideoCaptureOptions capture_opts;
-    capture_opts.timestamp_us = ts_us;
+    capture_opts.timestamp_us = toMicroseconds(frame->header.stamp);   // read before the move
     capture_opts.rotation     = livekit::VideoRotation::VIDEO_ROTATION_0;
 
-    video_source_->captureFrame(vf, capture_opts);
+    livekit::VideoFrame vf(
+        static_cast<int>(frame->width), static_cast<int>(frame->height),
+        buf_type, std::move(frame->data));
+
+    source->captureFrame(vf, capture_opts);
 }
 
+void LivekitTwist::depthCallback(sensor_msgs::msg::Image::UniquePtr frame) {
+    if (!frame) return;
+
+    std::shared_ptr<livekit::LocalDataTrack> track;
+    { std::lock_guard<std::mutex> l(room_mutex_); track = depth_track_; }
+    if (!track) return;
+
+    depth_pb_.Clear();
+    depth_pb_.set_sequence_id(depth_seq_++);
+    depth_pb_.set_timestamp_us(toMicroseconds(frame->header.stamp));
+    depth_pb_.set_width(frame->width);
+    depth_pb_.set_height(frame->height);
+
+    if      (frame->encoding == "16UC1") depth_pb_.set_encoding(rover::protocol::ENCODING_16UC1);
+    else if (frame->encoding == "32FC1") depth_pb_.set_encoding(rover::protocol::ENCODING_32FC1);
+    else                                 depth_pb_.set_encoding(rover::protocol::ENCODING_UNKNOWN);
+
+    const int src_size = static_cast<int>(frame->data.size());
+    const int max_dst  = LZ4_compressBound(src_size);
+    lz4_buf_.resize(max_dst);
+
+    const int csize = LZ4_compress_default(
+        reinterpret_cast<const char*>(frame->data.data()),
+        lz4_buf_.data(), src_size, max_dst);
+
+    if (csize > 0) {
+        depth_pb_.set_compression(rover::protocol::COMPRESSION_LZ4);
+        depth_pb_.set_uncompressed_size(src_size);
+        depth_pb_.set_data(lz4_buf_.data(), csize);
+    } else {
+        depth_pb_.set_compression(rover::protocol::COMPRESSION_NONE);
+        depth_pb_.set_uncompressed_size(src_size);
+        depth_pb_.set_data(frame->data.data(), src_size);
+    }
+
+    serialize_buf_.clear();
+    if (depth_pb_.SerializeToString(&serialize_buf_)) {
+        auto result = track->tryPush(
+            reinterpret_cast<const uint8_t*>(serialize_buf_.data()), serialize_buf_.size());
+        if (!result) {
+            RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                                  "Failed to push depth frame to DataTrack.");
+        }
+    }
+}
+
+void LivekitTwist::imuCallback(sensor_msgs::msg::Imu::UniquePtr msg) {
+    if (!msg) return;
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    latest_imu_ = *msg;
+    has_imu_ = true;
+}
+
+void LivekitTwist::jointStateCallback(sensor_msgs::msg::JointState::UniquePtr msg) {
+    if (!msg) return;
+
+    if (!config_ready_) buildConfigPayload(msg->name);
+
+    std::shared_ptr<livekit::LocalDataTrack> track;
+    { std::lock_guard<std::mutex> l(room_mutex_); track = telemetry_track_; }
+    if (!track) return;
+
+    telem_pb_.Clear();
+    telem_pb_.set_sequence_id(telemetry_seq_++);
+    telem_pb_.set_timestamp_us(toMicroseconds(msg->header.stamp));
+
+    const size_t n = msg->position.size();
+    for (double v : msg->position) telem_pb_.add_joint_position_rad(static_cast<float>(v));
+    if (msg->velocity.size() == n)
+        for (double v : msg->velocity) telem_pb_.add_joint_velocity_rad_s(static_cast<float>(v));
+    if (msg->effort.size() == n)
+        for (double v : msg->effort) telem_pb_.add_joint_effort_nm(static_cast<float>(v));
+
+    {
+        std::lock_guard<std::mutex> l(data_mutex_);
+        if (has_imu_) {
+            auto* imu = telem_pb_.mutable_imu();
+            auto set3 = [](auto* d, const auto& s) { d->set_x(s.x); d->set_y(s.y); d->set_z(s.z); };
+            set3(imu->mutable_linear_acceleration(), latest_imu_.linear_acceleration);
+            set3(imu->mutable_angular_velocity(),    latest_imu_.angular_velocity);
+            auto* q = imu->mutable_orientation();
+            q->set_x(latest_imu_.orientation.x); q->set_y(latest_imu_.orientation.y);
+            q->set_z(latest_imu_.orientation.z); q->set_w(latest_imu_.orientation.w);
+        }
+    }
+
+    serialize_buf_.clear();
+    if (telem_pb_.SerializeToString(&serialize_buf_)) {
+        auto result = track->tryPush(
+            reinterpret_cast<const uint8_t*>(serialize_buf_.data()), serialize_buf_.size());
+        if (!result) {
+            RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000,
+                                  "Failed to push telemetry to DataTrack.");
+        }
+    }
+}
 
 RCLCPP_COMPONENTS_REGISTER_NODE(LivekitTwist)

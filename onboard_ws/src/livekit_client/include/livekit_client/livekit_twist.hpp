@@ -1,17 +1,23 @@
 #pragma once
 
-#include <memory>
-#include <mutex>
-#include <string>
-
 #include <rclcpp/rclcpp.hpp>
-#include <geometry_msgs/msg/twist_stamped.hpp>
+#include "rover_payload.pb.h"
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
 
+#include <livekit/local_participant.h>
 #include "livekit/livekit.h"
 #include "livekit/room.h"
 #include "livekit/video_source.h"
 #include "livekit/local_video_track.h"
+
+#include <mutex>
+#include <memory>
+#include <atomic>
+#include <thread>
+
 
 #include "livekit_client/types.hpp"
 
@@ -19,35 +25,68 @@ class LatencyManager;
 class CommandDispatcher;
 class RobotRoomDelegate;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ROS 2 Node – LivekitTwist
-// ─────────────────────────────────────────────────────────────────────────────
 class LivekitTwist : public rclcpp::Node {
 public:
-    explicit LivekitTwist(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
+    explicit LivekitTwist(const rclcpp::NodeOptions & options);
     ~LivekitTwist() override;
 
     void enqueueCommand(const RoverCommand& cmd);
-    std::shared_ptr<LatencyManager> latencyManager() { return latency_mgr_; }
 
 private:
-    void initLiveKit();
     void releaseLivekitResources();
     void dispatchCallback();
-    void imageCallback(sensor_msgs::msg::Image::UniquePtr frame);
 
-    // ROS Publishers & Subscriptions
+    void imageCallback(sensor_msgs::msg::Image::UniquePtr frame);
+    void depthCallback(sensor_msgs::msg::Image::UniquePtr frame);
+    void imuCallback(sensor_msgs::msg::Imu::UniquePtr msg);
+    void jointStateCallback(sensor_msgs::msg::JointState::UniquePtr msg);
+
+    void connectAndPublish();
+    void buildConfigPayload(const std::vector<std::string>&);
+
+    // ROS Publishers / Subscribers
     rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_pub_;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
-    rclcpp::TimerBase::SharedPtr dispatch_timer_;
-    rclcpp::TimerBase::SharedPtr init_timer_;
+    rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;
+    rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
+    rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_state_sub_;
 
-    // LiveKit Internal
+    rclcpp::TimerBase::SharedPtr dispatch_timer_;
+
+    // LiveKit Room state
+    std::mutex room_mutex_;
     std::unique_ptr<livekit::Room> room_;
     std::shared_ptr<RobotRoomDelegate> lk_delegate_;
     std::shared_ptr<livekit::VideoSource> video_source_;
     std::shared_ptr<livekit::LocalVideoTrack> video_track_;
+
+    // Data tracks
+    std::shared_ptr<livekit::LocalDataTrack> depth_track_;
+    std::shared_ptr<livekit::LocalDataTrack> telemetry_track_;
+    std::shared_ptr<livekit::LocalDataTrack> config_track_;
+
+    // Telemetry Caching & Sequence Counters
+    std::mutex data_mutex_;
+    sensor_msgs::msg::Imu latest_imu_;
+    bool has_imu_{false};
+
+    uint32_t telemetry_seq_{0};
+    uint32_t depth_seq_{0};
+
     std::shared_ptr<CommandDispatcher> dispatcher_;
     std::shared_ptr<LatencyManager> latency_mgr_;
-    std::mutex room_mutex_;
+
+    // Reusable buffers to avoid per-callback heap allocations
+    std::string serialize_buf_;              // protobuf serialization target
+    std::vector<char> lz4_buf_;              // LZ4 compression scratch space
+    rover::protocol::DepthFrame depth_pb_;   // reused protobuf message
+    rover::protocol::VehicleTelemetry telem_pb_; // reused protobuf message
+    
+
+    std::thread                         connect_thread_;
+    std::atomic<bool>                   shutting_down_{false};
+    std::atomic<bool>                   config_ready_{false};
+    rclcpp::TimerBase::SharedPtr        config_timer_;
+    std::vector<uint8_t>                config_payload_;
+    int                                 video_width_, video_height_;
 };

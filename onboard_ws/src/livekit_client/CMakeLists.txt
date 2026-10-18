@@ -23,7 +23,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 
 # -----------------------------------------------------------------------------
-# 3. Find LiveKit SDK 
+# 3. Find LiveKit SDK, Protobuf & LZ4
 # -----------------------------------------------------------------------------
 set(LIVEKIT_SDK_ROOT "" CACHE PATH "Path to the LiveKit SDK root directory")
 
@@ -41,23 +41,59 @@ find_library(LIVEKIT_LIBRARY
   REQUIRED
 )
 
+# Include the local protobuf build script you just created
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/protobuf.cmake)
+
+# Find LZ4
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LZ4 REQUIRED liblz4)
+
+# -----------------------------------------------------------------------------
+# Protobuf Code Generation
+# -----------------------------------------------------------------------------
+set(PROTO_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/proto_gen)
+file(MAKE_DIRECTORY ${PROTO_GEN_DIR})
+
+set(ROVER_PROTO ${CMAKE_CURRENT_SOURCE_DIR}/proto/rover_payload.proto)
+set(ROVER_PROTO_HDR ${PROTO_GEN_DIR}/rover_payload.pb.h)
+set(ROVER_PROTO_SRC ${PROTO_GEN_DIR}/rover_payload.pb.cc)
+
+add_custom_command(
+  OUTPUT ${ROVER_PROTO_SRC} ${ROVER_PROTO_HDR}
+  COMMAND ${Protobuf_PROTOC_EXECUTABLE}
+    --proto_path=${CMAKE_CURRENT_SOURCE_DIR}/proto
+    --cpp_out=${PROTO_GEN_DIR}
+    ${ROVER_PROTO}
+  DEPENDS ${ROVER_PROTO}
+  COMMENT "Generating C++ files for rover_payload.proto"
+)
+
+add_custom_target(generate_rover_proto DEPENDS ${ROVER_PROTO_SRC} ${ROVER_PROTO_HDR})
+if(TARGET protobuf::protoc)
+  add_dependencies(generate_rover_proto protobuf::protoc)
+endif()
+
 # -----------------------------------------------------------------------------
 # 4. Declare Your ROS 2 Component (Shared Library)
 # -----------------------------------------------------------------------------
-# Notice: add_library with SHARED, and src/main.cpp is REMOVED
 add_library(livekit_component SHARED 
   src/latency_manager.cpp
   src/command_dispatcher.cpp
   src/room_delegate.cpp
   src/livekit_twist.cpp
+  ${ROVER_PROTO_SRC}
 )
+add_dependencies(livekit_component generate_rover_proto)
 
 # -----------------------------------------------------------------------------
 # 5. Link Dependencies
 # -----------------------------------------------------------------------------
 target_include_directories(livekit_component PRIVATE 
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${PROTO_GEN_DIR}>
   ${LIVEKIT_INCLUDE_DIR}
+  ${Protobuf_INCLUDE_DIRS}
+  ${LZ4_INCLUDE_DIRS}
 )
 
 ament_target_dependencies(livekit_component
@@ -70,12 +106,13 @@ ament_target_dependencies(livekit_component
 
 target_link_libraries(livekit_component
   ${LIVEKIT_LIBRARY}
+  protobuf::libprotobuf    
+  ${LZ4_LIBRARIES}
 )
 
 # -----------------------------------------------------------------------------
 # 6. Register Component & Install
 # -----------------------------------------------------------------------------
-# This registers the plugin in the ament index and auto-generates the executable
 rclcpp_components_register_node(livekit_component
   PLUGIN "LivekitTwist"      
   EXECUTABLE livekit_node    
@@ -94,7 +131,6 @@ install(DIRECTORY launch config
 )
 
 install(PROGRAMS
-  scripts/depth_publisher_pi.py
   DESTINATION lib/${PROJECT_NAME}  
 )
 
