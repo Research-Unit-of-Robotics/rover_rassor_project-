@@ -67,6 +67,16 @@ LivekitTwist::LivekitTwist(const rclcpp::NodeOptions & options)
         std::bind(&LivekitTwist::depthCallback, this, std::placeholders::_1),
         sub_options);
 
+    depth_info_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
+        "depth/camera_info", rclcpp::QoS(1).best_effort(),
+        std::bind(&LivekitTwist::depthInfoCallback, this, std::placeholders::_1),
+        sub_options);
+
+    color_info_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
+        "color/camera_info", rclcpp::QoS(1).best_effort(),
+        std::bind(&LivekitTwist::colorInfoCallback, this, std::placeholders::_1),
+        sub_options);
+
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
         "imu", rclcpp::SensorDataQoS(),
         std::bind(&LivekitTwist::imuCallback, this, std::placeholders::_1),
@@ -85,7 +95,10 @@ LivekitTwist::LivekitTwist(const rclcpp::NodeOptions & options)
         if (!config_ready_) return;
         std::shared_ptr<livekit::LocalDataTrack> track;
         { std::lock_guard<std::mutex> l(room_mutex_); track = config_track_; }
-        if (track) track->tryPush(config_payload_.data(), config_payload_.size());
+        if (track) {
+            std::lock_guard<std::mutex> cl(config_mutex_);
+            track->tryPush(config_payload_.data(), config_payload_.size());
+        }
     });
 
     connect_thread_ = std::thread([this] { connectAndPublish(); });
@@ -218,15 +231,41 @@ void LivekitTwist::dispatchCallback() {
 }
 
 void LivekitTwist::buildConfigPayload(const std::vector<std::string>& joint_names) {
+    std::lock_guard<std::mutex> lock(config_mutex_);
+    if (!joint_names.empty()) {
+        cached_joint_names_ = joint_names;
+    }
+
     rover::protocol::RobotConfig config;
     config.set_schema_version(1);
     config.set_imu_frame_id("imu_link");
-    for (const auto& name : joint_names) config.add_joint_names(name);
+    for (const auto& name : cached_joint_names_) config.add_joint_names(name);
 
     for (int i = 0; i < 9; ++i) {
         config.add_imu_orientation_cov(i % 4 == 0 ? 0.01  : 0.0);
         config.add_imu_angular_vel_cov(i % 4 == 0 ? 0.001 : 0.0);
         config.add_imu_linear_acc_cov(i % 4 == 0 ? 0.01  : 0.0);
+    }
+
+    auto fill_cam_info = [](rover::protocol::CameraInfo* proto_cam,
+                            const sensor_msgs::msg::CameraInfo& ros_cam,
+                            float depth_scale) {
+        proto_cam->set_frame_id(ros_cam.header.frame_id);
+        proto_cam->set_width(ros_cam.width);
+        proto_cam->set_height(ros_cam.height);
+        proto_cam->set_distortion_model(ros_cam.distortion_model);
+        for (double val : ros_cam.d) proto_cam->add_d(val);
+        for (double val : ros_cam.k) proto_cam->add_k(val);
+        for (double val : ros_cam.r) proto_cam->add_r(val);
+        for (double val : ros_cam.p) proto_cam->add_p(val);
+        proto_cam->set_depth_scale_m(depth_scale);
+    };
+
+    if (has_depth_info_) {
+        fill_cam_info(config.mutable_depth_camera(), depth_cam_info_, 0.001f);
+    }
+    if (has_color_info_) {
+        fill_cam_info(config.mutable_rgb_camera(), color_cam_info_, 0.0f);
     }
 
     config_payload_.resize(config.ByteSizeLong());
@@ -315,6 +354,34 @@ void LivekitTwist::depthCallback(sensor_msgs::msg::Image::UniquePtr frame) {
     }
 }
 
+void LivekitTwist::depthInfoCallback(sensor_msgs::msg::CameraInfo::UniquePtr msg) {
+    if (!msg) return;
+    bool rebuild = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        if (!has_depth_info_ || depth_cam_info_.width != msg->width || depth_cam_info_.height != msg->height) {
+            depth_cam_info_ = *msg;
+            has_depth_info_ = true;
+            rebuild = true;
+        }
+    }
+    if (rebuild) buildConfigPayload({});
+}
+
+void LivekitTwist::colorInfoCallback(sensor_msgs::msg::CameraInfo::UniquePtr msg) {
+    if (!msg) return;
+    bool rebuild = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        if (!has_color_info_ || color_cam_info_.width != msg->width || color_cam_info_.height != msg->height) {
+            color_cam_info_ = *msg;
+            has_color_info_ = true;
+            rebuild = true;
+        }
+    }
+    if (rebuild) buildConfigPayload({});
+}
+
 void LivekitTwist::imuCallback(sensor_msgs::msg::Imu::UniquePtr msg) {
     if (!msg) return;
     std::lock_guard<std::mutex> lock(data_mutex_);
@@ -325,7 +392,12 @@ void LivekitTwist::imuCallback(sensor_msgs::msg::Imu::UniquePtr msg) {
 void LivekitTwist::jointStateCallback(sensor_msgs::msg::JointState::UniquePtr msg) {
     if (!msg) return;
 
-    if (!config_ready_) buildConfigPayload(msg->name);
+    bool need_joints = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        need_joints = cached_joint_names_.empty() && !msg->name.empty();
+    }
+    if (!config_ready_ || need_joints) buildConfigPayload(msg->name);
 
     std::shared_ptr<livekit::LocalDataTrack> track;
     { std::lock_guard<std::mutex> l(room_mutex_); track = telemetry_track_; }
