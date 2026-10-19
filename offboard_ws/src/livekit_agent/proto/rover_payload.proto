@@ -1,0 +1,114 @@
+syntax = "proto3";
+
+package rover.protocol;
+
+// COMMON TYPES
+
+message Vector3f { float x = 1; float y = 2; float z = 3; }
+message Quaternionf { float x = 1; float y = 2; float z = 3; float w = 4; }
+
+enum CompressionType {
+  COMPRESSION_NONE = 0;
+  COMPRESSION_LZ4  = 1;
+  COMPRESSION_ZSTD = 2;
+}
+
+enum DepthEncoding {
+  ENCODING_UNKNOWN = 0;
+  ENCODING_16UC1   = 1; // 16-bit unsigned integer (standard RealSense depth)
+  ENCODING_32FC1   = 2; // 32-bit float
+}
+
+// CONFIGURATION (Sent once on connect over RELIABLE track)
+
+message RobotConfig {
+  uint32 schema_version = 1;
+  repeated string joint_names = 2;          // Index = joint ID used in telemetry
+  
+  // IMU Parameters
+  string imu_frame_id = 3;
+  repeated double imu_orientation_cov = 4;  // 9 values, row-major (3x3)
+  repeated double imu_angular_vel_cov = 5;  // 9 values, row-major (3x3)
+  repeated double imu_linear_acc_cov = 6;   // 9 values, row-major (3x3)
+  
+  // Camera Calibration
+  CameraInfo depth_camera = 7;
+  CameraInfo rgb_camera   = 8;              // Included for RGB-D SLAM / alignment
+}
+
+// Full 1:1 mapping with ROS 2 sensor_msgs/msg/CameraInfo
+message CameraInfo {
+  string frame_id = 1;                      // e.g., "camera_depth_optical_frame"
+  uint32 width    = 2;                      // Frame resolution width (e.g., 640)
+  uint32 height   = 3;                      // Frame resolution height (e.g., 480)
+  
+  string distortion_model = 4;              // e.g., "plumb_bob" or "rational_polynomial"
+  repeated double d       = 5;              // Distortion parameters (D), variable size (typically 5)
+  
+  repeated double k       = 6;              // Intrinsic camera matrix K (3x3, 9 values, row-major)
+  repeated double r       = 7;              // Rectification matrix R (3x3, 9 values, row-major)
+  repeated double p       = 8;              // Projection/camera matrix P (3x4, 12 values, row-major)
+  
+  // Specific to depth sensors (translates raw integer pixel units to physical meters)
+  float depth_scale_m     = 9;              // e.g., 0.001 for 1 unit = 1 mm
+}
+
+// TELEMETRY
+
+message IMUData {
+  Vector3f linear_acceleration = 1; // m/s^2
+  Vector3f angular_velocity    = 2; // rad/s
+  Quaternionf orientation      = 3; // Omit if ESP32 doesn't compute fusion
+}
+
+message EnvironmentData {
+  float temperature_celsius = 1;
+  float humidity_percentage = 2;
+  float pressure_hpa        = 3;
+}
+
+message LocationData {
+  double latitude_deg  = 1;
+  double longitude_deg = 2;
+  float altitude_m     = 3;
+  float hdop           = 4; 
+}
+
+message VehicleTelemetry {
+  uint32 sequence_id = 1;
+  uint64 timestamp_us = 2;                  // Boot-relative varint 
+  
+  // These arrays MUST be the exact same length as `joint_names` in RobotConfig.
+  // In proto3, numeric repeated fields are 'packed' by default (highly efficient).
+  repeated float joint_position_rad   = 3;   
+  repeated float joint_velocity_rad_s = 4;
+  repeated float joint_effort_nm      = 5;
+  
+  IMUData imu = 6;
+  Vector3f magnetic_field_ut = 7;
+  
+  // Optional low-frequency data
+  optional EnvironmentData environment = 8;
+  optional LocationData location = 9;
+}
+
+// DEPTH
+
+message DepthFrame {
+  uint32 sequence_id = 1;
+  uint64 timestamp_us = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+  DepthEncoding encoding = 5;             
+  CompressionType compression = 6;
+  uint32 uncompressed_size = 7;
+  bytes data = 8;
+}
+
+message DepthChunk {
+  uint32 sequence_id = 1;
+  uint32 chunk_index = 2;
+  uint32 total_chunks = 3;
+  uint32 total_size = 4;
+  bytes data = 5;
+}
