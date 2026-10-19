@@ -3,7 +3,6 @@
 #include <rclcpp/rclcpp.hpp>
 #include "rover_payload.pb.h"
 #include <sensor_msgs/msg/image.hpp>
-#include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
@@ -39,8 +38,6 @@ private:
 
     void imageCallback(sensor_msgs::msg::Image::UniquePtr frame);
     void depthCallback(sensor_msgs::msg::Image::UniquePtr frame);
-    void depthInfoCallback(sensor_msgs::msg::CameraInfo::UniquePtr msg);
-    void colorInfoCallback(sensor_msgs::msg::CameraInfo::UniquePtr msg);
     void imuCallback(sensor_msgs::msg::Imu::UniquePtr msg);
     void jointStateCallback(sensor_msgs::msg::JointState::UniquePtr msg);
 
@@ -51,8 +48,6 @@ private:
     rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_pub_;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;
-    rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr depth_info_sub_;
-    rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr color_info_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_state_sub_;
 
@@ -74,13 +69,6 @@ private:
     std::mutex data_mutex_;
     sensor_msgs::msg::Imu latest_imu_;
     bool has_imu_{false};
-
-    std::mutex config_mutex_;
-    std::vector<std::string> cached_joint_names_;
-    sensor_msgs::msg::CameraInfo depth_cam_info_;
-    sensor_msgs::msg::CameraInfo color_cam_info_;
-    bool has_depth_info_{false};
-    bool has_color_info_{false};
 
     uint32_t telemetry_seq_{0};
     uint32_t depth_seq_{0};

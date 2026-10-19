@@ -47,8 +47,8 @@ def generate_launch_description():
                     'gyro_qos': 'SENSOR_DATA',
                     'accel_qos': 'SENSOR_DATA',
                     
-                    'align_depth.enable': True,
-                    'pointcloud.enable': True,
+                    'align_depth.enable': False,
+                    'pointcloud.enable': False,
                     'colorizer.enable': False,
                     'decimation_filter.enable': False,
                     'spatial_filter.enable': False,
@@ -58,8 +58,8 @@ def generate_launch_description():
                     'disparity_to_depth.enable': False,
                     'hdr_merge.enable': False,
 
-                    'enable_sync': True,
-                    'publish_tf': True,
+                    'enable_sync': False,
+                    'publish_tf': False,
                     'publish_odom_tf': False,
                     'tf_publish_rate': 0.0,
                 }],
