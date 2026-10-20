@@ -59,7 +59,12 @@ LivekitTwist::LivekitTwist(const rclcpp::NodeOptions & options)
         std::bind(&LivekitTwist::colorInfoCallback, this, std::placeholders::_1),
         sub_options);
 
+    // realsense2_camera publica "imu" con rclcpp::QoS(5) (RELIABLE) en rs_node_setup.cpp:28
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
+        "imu", rclcpp::QoS(5),
+        std::bind(&LivekitTwist::imuCallback, this, std::placeholders::_1));
+
+    imu_best_effort_sub_ = create_subscription<sensor_msgs::msg::Imu>(
         "imu", rclcpp::SensorDataQoS(),
         std::bind(&LivekitTwist::imuCallback, this, std::placeholders::_1),
         sub_options);
