@@ -2,8 +2,9 @@
 #include "esp_attr.h"
 #include "stepper_motor_encoder.h"
 #include <math.h>
- 
-static const char *TAG = "stepper_motor_encoder";
+#include "esp_timer.h"
+
+#define TAG "stepper_motor_encoder"
 
 // CURVE ENCODER
 typedef struct {
@@ -15,7 +16,7 @@ typedef struct {
     struct {
         uint32_t is_accel_curve: 1;
     } flags;
-    volatile bool abort_flag;
+    volatile uint32_t *abort_epoch;
     rmt_symbol_word_t curve_table[STEPPER_MOTOR_CURVE_MAX_SYMBOLS];
 } rmt_stepper_curve_encoder_t;
  
@@ -23,35 +24,18 @@ IRAM_ATTR
 static size_t rmt_encode_stepper_motor_curve(rmt_encoder_t *encoder, rmt_channel_handle_t channel,
                                              const void *primary_data, size_t data_size, rmt_encode_state_t *ret_state)
 {
-    rmt_stepper_curve_encoder_t *motor_encoder = __containerof(encoder, rmt_stepper_curve_encoder_t, base);
-    if (motor_encoder->abort_flag) {
-        *ret_state = RMT_ENCODING_COMPLETE;
-        motor_encoder->abort_flag = false; 
-        motor_encoder->symbols_sent = 0;
-        return 0;
-    }
-    rmt_encoder_handle_t copy_encoder = motor_encoder->copy_encoder;
+    rmt_stepper_curve_encoder_t *me = __containerof(encoder, rmt_stepper_curve_encoder_t, base);
+    const stepper_motor_curve_payload_t *p = primary_data;
 
-    if (!primary_data) {
+    if (!p || p->points == 0 || p->epoch != *me->abort_epoch) {   // aborted or empty
+        rmt_encoder_reset(me->copy_encoder);
         *ret_state = RMT_ENCODING_COMPLETE;
         return 0;
     }
-
-    uint32_t points_num = *(const uint32_t *)primary_data;
-
-    if (points_num > STEPPER_MOTOR_CURVE_MAX_SYMBOLS) {
-        points_num = STEPPER_MOTOR_CURVE_MAX_SYMBOLS;
-    }
-
-    if (points_num == 0) {
-        *ret_state = RMT_ENCODING_COMPLETE;
-        return 0;
-    }
-
-    return copy_encoder->encode(copy_encoder, channel,
-                                motor_encoder->curve_table,
-                                points_num * sizeof(rmt_symbol_word_t),
-                                ret_state);
+    
+    uint32_t n = p->points > STEPPER_MOTOR_CURVE_MAX_SYMBOLS ? STEPPER_MOTOR_CURVE_MAX_SYMBOLS : p->points;
+    return me->copy_encoder->encode(me->copy_encoder, channel, me->curve_table,
+                                    n * sizeof(rmt_symbol_word_t), ret_state);
 }
 
 static esp_err_t rmt_del_stepper_motor_curve_encoder(rmt_encoder_t *encoder)
@@ -73,12 +57,6 @@ static esp_err_t rmt_reset_stepper_motor_curve_encoder(rmt_encoder_t *encoder)
     return ESP_OK;
 }
 
-void rmt_stepper_curve_encoder_abort(rmt_encoder_handle_t encoder) {
-    if (!encoder) return;
-    rmt_stepper_curve_encoder_t *motor_encoder = __containerof(encoder, rmt_stepper_curve_encoder_t, base);
-    motor_encoder->abort_flag = true;
-}
-
 esp_err_t rmt_new_stepper_motor_curve_encoder(const stepper_motor_encoder_config_t *config, rmt_encoder_handle_t *ret_encoder)
 {
     esp_err_t ret = ESP_OK;
@@ -96,7 +74,7 @@ esp_err_t rmt_new_stepper_motor_curve_encoder(const stepper_motor_encoder_config
     step_encoder->resolution = config->resolution;
     step_encoder->active_sample_points = 0;
     step_encoder->symbols_sent = 0;
-    step_encoder->abort_flag = false;
+    step_encoder->abort_epoch = config->abort_epoch;
     step_encoder->base.del = rmt_del_stepper_motor_curve_encoder;
     step_encoder->base.encode = rmt_encode_stepper_motor_curve;
     step_encoder->base.reset = rmt_reset_stepper_motor_curve_encoder;
@@ -212,7 +190,6 @@ esp_err_t rmt_update_stepper_motor_curve_table(rmt_encoder_handle_t encoder, con
     return ESP_OK;
 }
 
-// Simple helper function to retrieve active steps for the transmit payload
 uint32_t rmt_stepper_get_active_points(rmt_encoder_handle_t encoder) {
     if (!encoder) return 0;
     rmt_stepper_curve_encoder_t *motor_encoder = __containerof(encoder, rmt_stepper_curve_encoder_t, base);
@@ -225,7 +202,7 @@ typedef struct {
     rmt_encoder_t base;
     rmt_encoder_handle_t simple_encoder;
     uint32_t resolution;
-    volatile bool abort_flag;
+    volatile uint32_t *abort_epoch;
 } rmt_stepper_uniform_encoder_t;
 
 esp_err_t rmt_stepper_uniform_prepare_payload(rmt_encoder_handle_t encoder,
@@ -258,11 +235,13 @@ static size_t rmt_stepper_uniform_encode_cb(const void *data, size_t data_size,
                                             rmt_symbol_word_t *symbols,
                                             bool *done, void *arg)
 {
+    rmt_stepper_uniform_encoder_t *motor_encoder = (rmt_stepper_uniform_encoder_t *)arg;
     const stepper_motor_uniform_payload_t *payload = (const stepper_motor_uniform_payload_t *)data;
 
-    if (!payload || payload->step_count == 0 || payload->half_period_ticks == 0) {
-        *done = true;
-        return 0;
+    if (!payload || payload->epoch != *motor_encoder->abort_epoch ||
+        payload->step_count == 0 || payload->half_period_ticks == 0) {
+        *done = true; 
+        return 0; 
     }
 
     uint32_t total_steps = payload->step_count;
@@ -298,12 +277,6 @@ static size_t rmt_encode_stepper_motor_uniform(rmt_encoder_t *encoder, rmt_chann
                                               const void *primary_data, size_t data_size, rmt_encode_state_t *ret_state)
 {
     rmt_stepper_uniform_encoder_t *motor_encoder = __containerof(encoder, rmt_stepper_uniform_encoder_t, base);
-    if (motor_encoder->abort_flag) {
-        *ret_state = RMT_ENCODING_COMPLETE;
-        motor_encoder->abort_flag = false;
-        rmt_encoder_reset(motor_encoder->simple_encoder);
-        return 0;
-    }
     return motor_encoder->simple_encoder->encode(motor_encoder->simple_encoder, channel, primary_data, data_size, ret_state);
 }
 
@@ -346,7 +319,7 @@ esp_err_t rmt_new_stepper_motor_uniform_encoder(const stepper_motor_encoder_conf
     step_encoder->base.del = rmt_del_stepper_motor_uniform_encoder;
     step_encoder->base.encode = rmt_encode_stepper_motor_uniform;
     step_encoder->base.reset = rmt_reset_stepper_motor_uniform;
-    step_encoder->abort_flag = false;
+    step_encoder->abort_epoch = config->abort_epoch;
 
     *ret_encoder = &(step_encoder->base);
     return ESP_OK;
@@ -359,10 +332,4 @@ err:
         free(step_encoder);
     }
     return ret;
-}
-
-void rmt_stepper_uniform_encoder_abort(rmt_encoder_handle_t encoder) {
-    if (!encoder) return;
-    rmt_stepper_uniform_encoder_t *motor_encoder = __containerof(encoder, rmt_stepper_uniform_encoder_t, base);
-    motor_encoder->abort_flag = true;
 }

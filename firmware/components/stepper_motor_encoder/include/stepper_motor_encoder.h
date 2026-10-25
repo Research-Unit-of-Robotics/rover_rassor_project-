@@ -17,6 +17,7 @@ extern "C" {
  */
 typedef struct {
     uint32_t resolution; // Encoder resolution, in Hz
+    volatile uint32_t *abort_epoch;
 } stepper_motor_encoder_config_t;
 
 /**
@@ -34,7 +35,13 @@ typedef struct {
     uint32_t freq_hz;            // informational / for logging only
     uint32_t step_count;         // number of step pulses to emit
     uint32_t half_period_ticks;  // precomputed resolution
+    uint32_t epoch;
 } stepper_motor_uniform_payload_t;
+
+typedef struct { 
+    uint32_t points; 
+    uint32_t epoch; 
+} stepper_motor_curve_payload_t;
 
 /**
  * @brief Create stepper motor curve encoder
