@@ -129,6 +129,8 @@ install(DIRECTORY launch config
 )
 
 install(PROGRAMS
+  scripts/livekit_camera_receiver.py
+  scripts/rover_payload_pb2.py
   DESTINATION lib/${PROJECT_NAME}  
 )
 

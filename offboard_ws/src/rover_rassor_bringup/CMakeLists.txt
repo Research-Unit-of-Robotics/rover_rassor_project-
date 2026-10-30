@@ -8,8 +8,9 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rover_rassor_description REQUIRED)
 
-install(DIRECTORY launch
-DESTINATION share/${PROJECT_NAME}/
+install(DIRECTORY launch rviz
+  DESTINATION share/${PROJECT_NAME}/
+  OPTIONAL
 )
 
 
