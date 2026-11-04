@@ -1,4 +1,4 @@
-/**:
+rassor_kinematics:
   ros__parameters:
 
     # -------------------------------------------------------------------------
@@ -6,7 +6,7 @@
     # -------------------------------------------------------------------------
     wheel_radius: 0.15       # metres — nominal wheel outer radius
     track_width: 0.4545      # metres — lateral distance between left & right contact patches
-    steps_per_rev: 200       # full steps per motor revolution (before gearbox)
+    steps_per_rev: 3200       # full steps per motor revolution (before gearbox)
     gear_ratio: 16.0         # planetary gearbox reduction (16:1)
 
     # -------------------------------------------------------------------------
@@ -14,7 +14,7 @@
     # -------------------------------------------------------------------------
     max_linear_vel: 0.5      # m/s — scales the normalised cmd_vel linear.x input
     max_angular_vel: 1.0     # rad/s — scales the normalised cmd_vel angular.z input
-    max_step_frequency: 1300.0  # steps/s — hard cap; commands are clamped to this
+    max_step_frequency: 21000.0  # steps/s — hard cap; commands are clamped to this
 
     # -------------------------------------------------------------------------
     # Energy-saving / idle behaviour
