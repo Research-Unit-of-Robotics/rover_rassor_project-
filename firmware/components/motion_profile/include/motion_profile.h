@@ -51,12 +51,11 @@ typedef struct {
  * - Overspeed clamping (Displacement too small to safely decelerate from current_freq)
  * 
  * @param config         Pointer to physical limits (accel rate, min/max freq)
- * @param current_freq   The actual, current speed of the motor in Hz (absolute value)
- * @param target_steps   Total requested displacement in steps (must be > 0)
- * @param target_freq    Requested cruising speed in Hz (absolute value)
- * @param target_dir     Requested direction (true = forward, false = backward)
+ * @param current_freq   The actual, current speed of the motor in Hz (signed: +fwd, -rev)
+ * @param target_steps   Total requested displacement in steps (0 = decelerate to stop)
+ * @param target_freq    Requested cruising speed in Hz (signed: +fwd, -rev)
  * @param out_plan       Pointer to the motion_plan_t struct to populate
- * 
+ *
  * @return true if a valid plan was created, false if arguments were invalid.
  */
 bool motion_profile_calculate(

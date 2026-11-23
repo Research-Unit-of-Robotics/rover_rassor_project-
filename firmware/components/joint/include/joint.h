@@ -48,12 +48,13 @@ typedef struct {
 
     // rmt
     rmt_channel_handle_t rmt_channel;
-    rmt_encoder_handle_t curve_encoders[2]; //double buffer
+    rmt_encoder_handle_t curve_encoders[2]; // double buffer
     rmt_encoder_handle_t uniform_encoder;
-    uint32_t curve_sample_payload;
     uint8_t active_curve_index;
 
-    volatile uint32_t abort_epoch, tx_pending;  uint8_t tx_ring;
+    volatile uint32_t abort_epoch;
+    volatile uint32_t tx_pending;
+    uint8_t tx_ring;
     stepper_motor_curve_payload_t   curve_payloads[TX_RING];
     stepper_motor_uniform_payload_t uniform_payloads[TX_RING];
 

@@ -1,88 +1,127 @@
 # RASSOR MCU Firmware
 
-ESP-IDF firmware for the RASSOR rover's microcontroller. It runs **micro-ROS** on an **ESP32**, bridging the ROS 2 compute stack to stepper-motor joints via I²C peripherals and RMT-based PWM generation.
+ESP-IDF firmware for the RASSOR rover's microcontroller. It runs **micro-ROS** on an **ESP32**, bridging the ROS 2 compute stack to stepper-motor joints via I²C peripherals and RMT-based S-curve/uniform step-pulse generation.
 
 ---
 
 ## Overview
 
 ```
-ROS 2 Host  <──UART──>  ESP32 (micro-ROS agent)
-                              │
-                        micro_ros_task
-                        ├── subscribes  /joint_commands  (rassor_interfaces/JointCommand)
-                        └── publishes   /joint_states    (sensor_msgs/JointState)
-                              │
-                        joint_task  (FreeRTOS, notified by micro_ros_task)
-                        ├── AS5600  – magnetic angle encoder  (I²C)
-                        ├── TCA9548A – I²C multiplexer
-                        ├── PCF8575 – I/O expander (enable / direction pins)
-                        └── RMT     – step-pulse PWM generation per joint
+ROS 2 Host  <──UART (921600 baud)──>  ESP32 (micro-ROS agent)
+                                            │
+                                      micro_ros_task (prio 5, 20 kB)
+                                      ├── subscribes  /joint_commands       (rassor_interfaces/JointCommands)
+                                      ├── publishes   /joint_states         (sensor_msgs/JointState, 10 Hz)
+                                      ├── publishes   /imu/data_raw         (sensor_msgs/Imu, 100 Hz*)
+                                      ├── serves      /reset_wheel_odometry (std_srvs/Trigger)
+                                      └── publishes   /rosout               (rcl_interfaces/Log, optional)
+                                            │
+                                      per-joint mailboxes (size 1) + task notifications
+                                            │
+                                      joint_task (prio 6, 4 kB)
+                                      ├── motion_profile        – trapezoidal / triangular / reversal planning
+                                      ├── stepper_motor_encoder – RMT double-buffered S-curve & uniform encoders
+                                      ├── PCF8575               – 16-bit I/O expander (EN / DIR pins)
+                                      ├── TCA9548A              – 8-channel I²C multiplexer
+                                      ├── AS5600                – 12-bit magnetic angle encoder
+                                      └── ADXL345               – 3-axis accelerometer
 ```
 
-Two FreeRTOS tasks coordinate through **task notifications**:
+*\*`/imu/data_raw` publishing and AS5600 encoder reads are controlled by compile-time flags (`ENABLE_IMU_PUBLISH` and `ENABLE_ENCODER_READS`) in [main.c](main/main.c).*
+
+### FreeRTOS Tasks
 
 | Task | Priority | Stack | Role |
 |---|---|---|---|
-| `micro_ros_task` | 5 | 20 kB | micro-ROS spin loop, publisher, watchdog |
-| `joint_task` | 6 | 4 kB | hardware I²C + RMT control |
+| `micro_ros_task` | 5 | 20 kB | micro-ROS agent state machine, executor spin loop, timers, watchdog, async log drain |
+| `joint_task` | 6 | 4 kB | I²C peripheral init, synchronized multi-pass motion planning, RMT step execution |
 
 ---
 
 ## Hardware
 
+### I²C Bus (`I2C_NUM_0`, external pull-ups)
+
 | Signal | GPIO |
 |---|---|
 | I²C SDA | GPIO 21 |
 | I²C SCL | GPIO 22 |
-| Joint 0 STEP | GPIO 12 |
-| Joint 1 STEP | GPIO 13 |
-| Joint 2 STEP | GPIO 14 |
-| Joint 3 STEP | GPIO 27 |
 
-Direction and enable signals are driven through the **PCF8575** I/O expander. Encoder multiplexing uses the **TCA9548A**.
+| Device | Default Address | Speed | Role |
+|---|---|---|---|
+| PCF8575 | `0x20` (auto-probed `0x20–0x27`) | 100 kHz | Driver enable (active-low) & direction pins |
+| TCA9548A | `0x70` | 100 kHz | Encoder I²C multiplexer |
+| AS5600 | `0x36` | 100 kHz | 12-bit magnetic angle encoder |
+| ADXL345 | `0x1D` | 400 kHz | 3-axis accelerometer (±2 g, full-res, 100 Hz ODR) |
+
+### Joint Pinout (`robot_joints[]` in `main/main.c`)
+
+| Index | Name | Driver | STEP GPIO (RMT) | PCF8575 EN | PCF8575 DIR | TCA Mux Ch |
+|---|---|---|---|---|---|---|
+| 0 | `FR_WHEEL` | Driver 1 | GPIO 12 | P5 | P10 | 0 |
+| 1 | `FL_WHEEL` | Driver 0 | GPIO 13 | P4 | P8 | 0 |
+| 2 | `RR_WHEEL` | Driver 3 | GPIO 27 | P7 | P11 | 0 |
+| 3 | `RL_WHEEL` | Driver 2 | GPIO 14 | P6 | P9 | 0 |
 
 ---
 
 ## ROS 2 Interface
 
+The firmware registers itself as **`rassor_mcu_node`** in the default namespace.
+
 ### Published Topics
 
-| Topic | Type | Rate | Description |
-|---|---|---|---|
-| `/joint_states` | `sensor_msgs/JointState` | 10 Hz | Position (rad) of all joints |
+| Topic | Type | QoS | Rate | Description |
+|---|---|---|---|---|
+| `/joint_states` | `sensor_msgs/msg/JointState` | Best-Effort | 10 Hz | Accumulated wheel position (rad) for all configured joints |
+| `/imu/data_raw` | `sensor_msgs/msg/Imu` | Best-Effort | 100 Hz | Linear acceleration (m/s²) from ADXL345 (`frame_id: imu_link`); gated by `ENABLE_IMU_PUBLISH` |
+| `/rosout` | `rcl_interfaces/msg/Log` | Reliable | On demand | Firmware logs when `CONFIG_ENABLE_MICROROS_LOGGING=y` |
 
 ### Subscribed Topics
 
-| Topic | Type | Description |
+| Topic | Type | QoS | Description |
+|---|---|---|---|
+| `/joint_commands` | `rassor_interfaces/msg/JointCommands` | Best-Effort | Batch of up to 8 per-joint motion commands |
+
+### Services
+
+| Service | Type | Description |
 |---|---|---|
-| `/joint_commands` | `rassor_interfaces/JointCommand` | Target step frequency and enable per joint |
+| `/reset_wheel_odometry` | `std_srvs/srv/Trigger` | Resets accumulated `total_rad` and `velocity_rad_s` to `0.0` for all joints |
 
-### Custom Message — `rassor_interfaces/JointCommand`
+### Custom Messages (`rassor_interfaces`)
 
+**`JointCommands.msg`**
 ```
-int32[8] step_frequency   # Target PWM frequency (Hz); sign = direction (+fwd / -rev)
-bool[8]  enable           # true = drive, false = lock/disable
+JointCommand[<=8] commands   # Array of JointCommand messages (max 8 joints)
 ```
 
-> **Note:** The array indices map directly to `robot_joints[]` defined in `main/main.c`.
+**`JointCommand.msg`**
+```
+uint8  joint_id         # Index into robot_joints[]
+int32  step_frequency   # Target step frequency (Hz); sign = direction (+fwd / -rev)
+uint32 steps            # Target displacement in steps (0 = continuous velocity mode)
+bool   enable           # true = drive, false = decelerate & disable driver
+```
 
-### ROS Node
-
-The firmware registers itself as **`rassor_mcu_node`** in the default namespace.
+- **Velocity mode**: `steps == 0` and `step_frequency != 0` plans continuous motion (`INT32_MAX` steps) monitored by the per-joint watchdog.
+- **Position mode**: `steps > 0` executes the exact step displacement with acceleration, cruise, and deceleration phases.
+- **Stop**: `step_frequency == 0` or `enable == false` decelerates smoothly to rest and disables the driver when `enable == false`.
 
 ---
 
-## Safety
+## Motion Control & Safety
 
-A **command watchdog** (default 1000 ms) monitors the time since the last `/joint_commands` message.
-If the timeout expires (or the micro-ROS agent disconnects), `safety_stop()` is called:
-
-- All joint target frequencies set to `0`
-- All joints disabled
-- `joint_task` is notified to apply the stop immediately
-
-The watchdog resets on every received command.
+- **Synchronized multi-pass update**: Incoming commands land in per-joint size-1 FreeRTOS mailboxes (`xQueueOverwrite`, latest-command-wins). `joint_task` processes all updated joints in lockstep:
+  1. Deduplication (15 Hz hysteresis in velocity mode to filter joystick jitter)
+  2. Kinematic profile calculation (`motion_profile_calculate`)
+  3. Double-buffered RMT curve pre-calculation (`joint_precalculate_curve`)
+  4. Epoch-based non-blocking RMT abort (`joint_abort_nonblocking`)
+  5. Phase transition & RMT transmission (`joint_execute_movement`)
+- **Safe direction reversal**: Commanding the opposite direction while moving automatically decelerates to `min_frequency_hz`, flips the PCF8575 `DIR` pin, and replans into the new direction.
+- **Watchdog & disconnect handling**:
+  - A per-joint command watchdog (`COMMAND_TIMEOUT_MS` in `main/main.c`) stops any joint in velocity mode whose command stream goes silent.
+  - On micro-ROS agent disconnect, `safety_stop()` immediately commands all joints to stop and disable, then tears down ROS entities and polls until the agent returns.
 
 ---
 
@@ -90,39 +129,32 @@ The watchdog resets on every received command.
 
 | Component | Path | Description |
 |---|---|---|
-| `as5600` | `components/as5600/` | Driver for the AS5600 magnetic angle encoder (I²C) |
-| `joint` | `components/joint/` | Joint abstraction: init, read position, set velocity |
-| `pcf8575` | `components/pcf8575/` | Driver for the PCF8575 16-bit I/O expander (I²C) |
-| `stepper_motor_encoder` | `components/stepper_motor_encoder/` | RMT-based step-pulse encoder (curve & uniform modes) |
-| `tca9548a` | `components/tca9548a/` | Driver for the TCA9548A 8-channel I²C multiplexer |
-| `uros_utils` | `components/uros_utils/` | ESP32 serial transport + micro-ROS logging utilities |
-
-### `joint` API
-
-```c
-bool joint_init(robot_joint_t *joint);
-bool joint_read_position(robot_joint_t *joint);   // result in current_position_rad (rad)
-bool joint_set_velocity(robot_joint_t *joint, int32_t frequency_hz);
-```
+| `adxl345` | `components/adxl345/` | I²C driver for the ADXL345 3-axis accelerometer |
+| `as5600` | `components/as5600/` | I²C driver for the AS5600 12-bit magnetic angle encoder |
+| `joint` | `components/joint/` | Joint abstraction: RMT lifecycle, motion state machine, odometry tracking, I²C EN/DIR |
+| `motion_profile` | `components/motion_profile/` | Trapezoidal, triangular, overspeed-clamped, and reversal step profile planner |
+| `pcf8575` | `components/pcf8575/` | I²C driver for the PCF8575 16-bit I/O expander with address probing & bus-reset recovery |
+| `stepper_motor_encoder` | `components/stepper_motor_encoder/` | Custom RMT encoders for S-curve acceleration/deceleration and uniform cruising with epoch abort |
+| `tca9548a` | `components/tca9548a/` | I²C driver for the TCA9548A 8-channel I²C multiplexer |
+| `uros_utils` | `components/uros_utils/` | Custom ESP32 UART serial transport (921600 baud) and async-safe `/rosout` logger |
 
 ---
 
 ## Logging
 
-Logging is controlled at compile time via **menuconfig** (`idf.py menuconfig` → *Micro-ROS Log*).
+Logging is configured at compile time via **menuconfig** (`idf.py menuconfig` → *Micro-ROS Log*) and `sdkconfig.defaults`:
 
-| Kconfig option | Default | Description |
+| Kconfig Option | `sdkconfig.defaults` | Description |
 |---|---|---|
 | `CONFIG_ENABLE_MICROROS_LOGGING` | `y` | Enable `/rosout` publisher |
-| `CONFIG_SAFE_LOG_LEVEL` | `INFO` (3) | Minimum compiled-in level (0 = None … 5 = Verbose) |
+| `CONFIG_SAFE_LOG_LEVEL` | `1` (`ERROR`) | Minimum compiled-in level (`0` = None … `5` = Verbose) |
 | `CONFIG_UROS_LOG_QUEUE_SIZE` | `20` | Async queue depth for inter-task log messages |
 
-Two sets of macros are available:
+Two macro families are provided in `uros_logger.h`:
+- **`UROS_LOG{E,W,I,D}`** — synchronous; call only from `micro_ros_task`.
+- **`ASYNC_SAFE_LOG{E,W,I,D}`** — enqueues to a FreeRTOS queue drained by `micro_ros_task`; safe from `joint_task`.
 
-- **`UROS_LOG{E,W,I,D}`** — synchronous, call only from `micro_ros_task`.
-- **`ASYNC_SAFE_LOG{E,W,I,D}`** — enqueues to a FreeRTOS queue; safe to call from `joint_task` or ISRs.
-
-When `CONFIG_ENABLE_MICROROS_LOGGING=n` all macros compile to no-ops (zero overhead).
+When `CONFIG_ENABLE_MICROROS_LOGGING=n`, all macros compile to no-ops.
 
 ---
 
@@ -130,10 +162,10 @@ When `CONFIG_ENABLE_MICROROS_LOGGING=n` all macros compile to no-ops (zero overh
 
 | Dependency | Version |
 |---|---|
-| ESP-IDF | `5.4.0` |
-| `micro-ros/micro_ros_espidf_component` | `27.0.0-rolling.20260821` |
+| ESP-IDF | `6.2.0` (CMake ≥ 3.24) |
+| `micro-ros/micro_ros_espidf_component` | `>=27.0.0-rolling.0` (pinned in `dependencies.lock`) |
 
-micro-ROS transport is configured as **custom UART** (`-DRMW_UXRCE_TRANSPORT=custom`), set in `app-colcon.meta`.
+micro-ROS transport and XRCE-DDS entity limits are configured in `app-colcon.meta` (`-DRMW_UXRCE_TRANSPORT=custom`).
 
 ---
 
@@ -141,16 +173,16 @@ micro-ROS transport is configured as **custom UART** (`-DRMW_UXRCE_TRANSPORT=cus
 
 ### Prerequisites
 
-- [ESP-IDF v5.4](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32/get-started/) installed and sourced.
-- A running micro-ROS agent on the host connected via UART (default `UART0`).
+- ESP-IDF installed and sourced.
+- A micro-ROS agent running on the host connected via UART (`UART0`, `921600` baud).
 
-### Build
+### Build & Flash
 
 ```bash
 # 1. Source ESP-IDF
 source $IDF_PATH/export.sh
 
-# 2. Configure (optional — review defaults in sdkconfig.defaults)
+# 2. Configure (optional — defaults live in sdkconfig.defaults)
 idf.py menuconfig
 
 # 3. Build
@@ -163,10 +195,10 @@ idf.py flash
 ### Running the micro-ROS Agent (host side)
 
 ```bash
-ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200
+ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 921600
 ```
 
-Once the agent is running and the ESP32 boots, the node will appear in the ROS 2 graph within ~1 second.
+Once the agent is running and the ESP32 boots, `rassor_mcu_node` appears in the ROS 2 graph within ~1 second.
 
 ---
 
@@ -174,22 +206,24 @@ Once the agent is running and the ESP32 boots, the node will appear in the ROS 2
 
 ```
 firmware/
-├── app-colcon.meta              # micro-ROS colcon build metadata (UART transport)
+├── app-colcon.meta              # micro-ROS colcon metadata (UART transport & entity limits)
 ├── CMakeLists.txt               # Top-level ESP-IDF project
-├── sdkconfig.defaults           # Default SDK configuration
 ├── dependencies.lock            # Pinned component versions
+├── sdkconfig.defaults           # Default SDK configuration
 ├── main/
-│   ├── main.c                   # Application entry point & FreeRTOS tasks
+│   ├── CMakeLists.txt
+│   ├── idf_component.yml        # Component Manager manifest
 │   ├── Kconfig.projbuild        # menuconfig options for logging
-│   └── idf_component.yml        # Component Manager manifest
+│   └── main.c                   # Application entry point, ROS entities & FreeRTOS tasks
 ├── components/
-│   ├── as5600/                  # AS5600 encoder driver
-│   ├── joint/                   # Joint abstraction layer
+│   ├── adxl345/                 # ADXL345 accelerometer driver
+│   ├── as5600/                  # AS5600 magnetic encoder driver
+│   ├── joint/                   # Joint abstraction & motion state machine
+│   ├── motion_profile/          # Kinematic motion profile planner
 │   ├── pcf8575/                 # PCF8575 I/O expander driver
-│   ├── stepper_motor_encoder/   # RMT step-pulse encoder
+│   ├── stepper_motor_encoder/   # RMT S-curve & uniform step-pulse encoders
 │   ├── tca9548a/                # TCA9548A I²C mux driver
 │   └── uros_utils/              # Serial transport & micro-ROS logger
 └── extra_ros_packages/
-    └── rassor_interfaces/       # Custom ROS 2 message definitions
-        └── msg/JointCommand.msg
+    └── common_msgs -> ../../common_msgs   # Custom rassor_interfaces messages
 ```

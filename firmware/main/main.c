@@ -1,6 +1,5 @@
 #include <string.h>
 #include <stdlib.h>
-#include <unistd.h>
 #include <stdint.h>
 
 #include "freertos/FreeRTOS.h"
@@ -21,6 +20,7 @@
 #include "esp32_serial_transport.h"
 
 #include <sensor_msgs/msg/joint_state.h>
+#include <sensor_msgs/msg/imu.h>
 #include <rassor_interfaces/msg/joint_commands.h>
 #include <rosidl_runtime_c/string.h>
 #include <std_srvs/srv/trigger.h>
@@ -28,18 +28,26 @@
 #include "AS5600.h"
 #include "TCA9548A.h"
 #include "PCF8575.h"
+#include "ADXL345.h"
 #include "uros_logger.h"
 #include "joint.h"
 #include "stepper_motor_encoder.h"
 
-#define TAG "main"
-#define COMMAND_TIMEOUT_MS 1000000
+#define TAG                     "main"
+#define MAX_JOINTS              8
+#define COMMAND_TIMEOUT_MS      1000000
 #define SUBSCRIBER_TASK_FREQ_MS 100
+#define IMU_PUBLISH_FREQ_MS     10     /* 100 Hz IMU publish rate */
 
-// FreeRTOS task notification bits for joint_task
-#define NOTIFY_VELOCITY  (1 << 0)
-#define NOTIFY_POSITION  (1 << 1)
-#define NOTIFY_RAMP_DONE (1 << 2)
+/* Compile-time sensor toggles (set to 1 when hardware is connected) */
+#define ENABLE_ENCODER_READS    0
+#define ENABLE_IMU_PUBLISH      0
+
+/* Scale factor: ADXL345 full-resolution ±2g → m/s² (3.9 mg/LSB × 9.80665) */
+#define ADXL345_MPS2_PER_LSB    0.0383f
+
+// FreeRTOS task notification bits for joint_task (NOTIFY_RAMP_DONE is in joint.h)
+#define NOTIFY_VELOCITY         (1 << 0)
 
 static TaskHandle_t joint_task_handle = NULL;
 volatile bool agent_connected = false;
@@ -68,21 +76,33 @@ static size_t uart_port = UART_NUM_0;
 #define SCL GPIO_NUM_22
 
 // PER-JOINT WATCHDOG & MAILBOX STATE
-static volatile int64_t last_command_time_ms[8] = {0};
-static volatile bool joint_velocity_mode[8] = {false};
-static QueueHandle_t joint_mailbox[8] = {NULL}; // Replaces command_queue
-static volatile bool watchdog_tripped = false;
+static volatile int64_t last_command_time_ms[MAX_JOINTS] = {0};
+static volatile bool joint_velocity_mode[MAX_JOINTS] = {false};
+static QueueHandle_t joint_mailbox[MAX_JOINTS] = {NULL};
 
 // HARDWARE DEFINITIONS
-#define WHEEL_MIN_SPEED 10
-#define WHEEL_MAX_SPEED 30000
-#define WHEEL_ACCEL 40000
+#define WHEEL_MIN_SPEED  10
+#define WHEEL_MAX_SPEED  30000
+#define WHEEL_ACCEL      40000
 #define WHEEL_JERK_RATIO 1.0f
 
 robot_joint_t robot_joints[] = {
-    
-    {
+    { // MOTOR 0 DRIVER 1
         .name                  = "FR_WHEEL",
+        .tca_mux_channel       = 0,
+        .pcf_en_pin            = 5,
+        .pcf_dir_pin           = 10,
+        .step_pwm_channel      = GPIO_NUM_12,
+        .motion_profile_config = {
+            .min_frequency_hz      = WHEEL_MIN_SPEED,
+            .max_frequency_hz      = WHEEL_MAX_SPEED,
+            .max_acceleration_hz_s = WHEEL_ACCEL,
+            .jerk_ratio            = WHEEL_JERK_RATIO,
+            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS
+        }
+    },
+    { // MOTOR 1 DRIVER 0
+        .name                  = "FL_WHEEL",
         .tca_mux_channel       = 0,
         .pcf_en_pin            = 4,
         .pcf_dir_pin           = 8,
@@ -92,55 +112,37 @@ robot_joint_t robot_joints[] = {
             .max_frequency_hz      = WHEEL_MAX_SPEED,
             .max_acceleration_hz_s = WHEEL_ACCEL,
             .jerk_ratio            = WHEEL_JERK_RATIO,
-            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS 
+            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS
         }
     },
-    
-    {
-        .name                  = "FL_WHEEL",
-        .tca_mux_channel       = 0,
-        .pcf_en_pin            = 5,
-        .pcf_dir_pin           = 8,
-        .step_pwm_channel      = GPIO_NUM_12,
-        .motion_profile_config = {
-            .min_frequency_hz      = WHEEL_MIN_SPEED,
-            .max_frequency_hz      = WHEEL_MAX_SPEED,
-            .max_acceleration_hz_s = WHEEL_ACCEL,
-            .jerk_ratio            = WHEEL_JERK_RATIO,
-            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS 
-        }
-    },
-    {
+    { // MOTOR 2 DRIVER 3
         .name                  = "RR_WHEEL",
         .tca_mux_channel       = 0,
-        .pcf_en_pin            = 6,
-        .pcf_dir_pin           = 3,
-        .step_pwm_channel      = GPIO_NUM_14,
-        .motion_profile_config = {
-            .min_frequency_hz      = WHEEL_MIN_SPEED,
-            .max_frequency_hz      = WHEEL_MAX_SPEED,
-            .max_acceleration_hz_s = WHEEL_ACCEL,
-            .jerk_ratio            = WHEEL_JERK_RATIO,
-            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS 
-        }
-    },
-    
-    {
-        .name                  = "RL_WHEEL",
-        .tca_mux_channel       = 0,
         .pcf_en_pin            = 7,
-        .pcf_dir_pin           = 7,
+        .pcf_dir_pin           = 11,
         .step_pwm_channel      = GPIO_NUM_27,
         .motion_profile_config = {
             .min_frequency_hz      = WHEEL_MIN_SPEED,
             .max_frequency_hz      = WHEEL_MAX_SPEED,
             .max_acceleration_hz_s = WHEEL_ACCEL,
             .jerk_ratio            = WHEEL_JERK_RATIO,
-            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS 
+            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS
         }
     },
-    
-
+    { // MOTOR 3 DRIVER 2
+        .name                  = "RL_WHEEL",
+        .tca_mux_channel       = 0,
+        .pcf_en_pin            = 6,
+        .pcf_dir_pin           = 9,
+        .step_pwm_channel      = GPIO_NUM_14,
+        .motion_profile_config = {
+            .min_frequency_hz      = WHEEL_MIN_SPEED,
+            .max_frequency_hz      = WHEEL_MAX_SPEED,
+            .max_acceleration_hz_s = WHEEL_ACCEL,
+            .jerk_ratio            = WHEEL_JERK_RATIO,
+            .max_curve_symbols     = STEPPER_MOTOR_CURVE_MAX_SYMBOLS
+        }
+    },
 };
 #define NUM_JOINTS (sizeof(robot_joints) / sizeof(robot_joints[0]))
 
@@ -154,9 +156,13 @@ static rcl_allocator_t allocator;
 rcl_publisher_t joint_state_publisher;
 sensor_msgs__msg__JointState joint_states_msg;
 
+rcl_publisher_t imu_publisher;
+sensor_msgs__msg__Imu imu_msg;
+static rcl_timer_t imu_timer;
+
 rcl_subscription_t command_subscriber;
 rassor_interfaces__msg__JointCommands command_msg;
-rassor_interfaces__msg__JointCommand joint_command_buffer[8];
+rassor_interfaces__msg__JointCommand joint_command_buffer[MAX_JOINTS];
 
 // Reset odometry service
 rcl_service_t reset_odometry_service;
@@ -194,7 +200,6 @@ static void safety_stop(void) {
             xQueueOverwrite(joint_mailbox[i], &stop_cmd);
         }
     }
-    watchdog_tripped = true;
     if (joint_task_handle != NULL) {
         xTaskNotify(joint_task_handle, NOTIFY_VELOCITY, eSetBits);
     }
@@ -234,28 +239,31 @@ static void check_command_watchdog(void) {
 // CALLBACKS
 // -----------------------------------------------------------------------------
 void joint_state_timer_callback(rcl_timer_t * timer, int64_t last_call_time, uintptr_t arg) {
-    if (timer != NULL) {
-        // Trigger the joint_task to read I2C positions
-        if (joint_task_handle != NULL) {
-            xTaskNotify(joint_task_handle, NOTIFY_POSITION, eSetBits);
-        }
+    (void)last_call_time;
+    (void)arg;
+    if (timer == NULL) return;
 
-        // Publish the latest total angle (accumulated radians) for each wheel
-        for (int i = 0; i < NUM_JOINTS; i++) {
-            joint_states_msg.position.data[i] = robot_joints[i].total_rad;
-        }
-        int64_t time_ns = rmw_uros_epoch_nanos();
-        joint_states_msg.header.stamp.sec = (int32_t)(time_ns / 1000000000);
-        joint_states_msg.header.stamp.nanosec = (uint32_t)(time_ns % 1000000000);
-
-        rcl_publish(&joint_state_publisher, &joint_states_msg, NULL);
+#if ENABLE_ENCODER_READS
+    for (int i = 0; i < NUM_JOINTS; i++) {
+        joint_read_position(&robot_joints[i]);
     }
+#endif
+
+    // Publish the latest total angle (accumulated radians) for each wheel
+    for (int i = 0; i < NUM_JOINTS; i++) {
+        joint_states_msg.position.data[i] = robot_joints[i].total_rad;
+    }
+    int64_t time_ns = rmw_uros_epoch_nanos();
+    joint_states_msg.header.stamp.sec = (int32_t)(time_ns / 1000000000LL);
+    joint_states_msg.header.stamp.nanosec = (uint32_t)(time_ns % 1000000000LL);
+
+    rcl_ret_t ret = rcl_publish(&joint_state_publisher, &joint_states_msg, NULL);
+    (void)ret;
 }
 
 void command_callback(const void * msgin) {
     const rassor_interfaces__msg__JointCommands * msg = (const rassor_interfaces__msg__JointCommands *)msgin;
     int64_t now_ms = esp_timer_get_time() / 1000;
-    watchdog_tripped = false;
 
     if (msg != NULL) {
         for (size_t i = 0; i < msg->commands.size; i++) {
@@ -293,6 +301,29 @@ void reset_odometry_callback(const void * req, void * res) {
     SAFE_LOGI("reset_odometry: all joints zeroed");
 }
 
+void imu_timer_callback(rcl_timer_t *timer, int64_t last_call_time, uintptr_t arg) {
+    (void)last_call_time;
+    (void)arg;
+    if (timer == NULL) return;
+
+#if ENABLE_IMU_PUBLISH
+    accel_t raw;
+    if (ADXL345_read(&raw) != ESP_OK) return;
+
+    int64_t time_ns = rmw_uros_epoch_nanos();
+    imu_msg.header.stamp.sec     = (int32_t)(time_ns / 1000000000LL);
+    imu_msg.header.stamp.nanosec = (uint32_t)(time_ns % 1000000000LL);
+
+    /* Linear acceleration in m/s² — no orientation data from ADXL345 */
+    imu_msg.linear_acceleration.x = (double)raw.x * ADXL345_MPS2_PER_LSB;
+    imu_msg.linear_acceleration.y = (double)raw.y * ADXL345_MPS2_PER_LSB;
+    imu_msg.linear_acceleration.z = (double)raw.z * ADXL345_MPS2_PER_LSB;
+
+    rcl_ret_t ret = rcl_publish(&imu_publisher, &imu_msg, NULL);
+    (void)ret;
+#endif
+}
+
 // -----------------------------------------------------------------------------
 // UROS ENTITY LIFECYCLE
 // -----------------------------------------------------------------------------
@@ -308,6 +339,9 @@ static bool create_entities(void) {
     if (rclc_publisher_init_best_effort(&joint_state_publisher, &node,
             ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, JointState), "joint_states") != RCL_RET_OK) return false;
 
+    if (rclc_publisher_init_best_effort(&imu_publisher, &node,
+            ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Imu), "imu/data_raw") != RCL_RET_OK) return false;
+
     if (rclc_subscription_init_best_effort(&command_subscriber, &node,
             ROSIDL_GET_MSG_TYPE_SUPPORT(rassor_interfaces, msg, JointCommands), "joint_commands") != RCL_RET_OK) return false;
 
@@ -317,8 +351,12 @@ static bool create_entities(void) {
     if (rclc_timer_init_default2(&timer, &support, RCL_MS_TO_NS(SUBSCRIBER_TASK_FREQ_MS),
             joint_state_timer_callback, true) != RCL_RET_OK) return false;
 
-    if (rclc_executor_init(&executor, &support.context, 3, &allocator) != RCL_RET_OK) return false;
+    if (rclc_timer_init_default2(&imu_timer, &support, RCL_MS_TO_NS(IMU_PUBLISH_FREQ_MS),
+            imu_timer_callback, true) != RCL_RET_OK) return false;
+
+    if (rclc_executor_init(&executor, &support.context, 4, &allocator) != RCL_RET_OK) return false;
     if (rclc_executor_add_timer(&executor, &timer) != RCL_RET_OK) return false;
+    if (rclc_executor_add_timer(&executor, &imu_timer) != RCL_RET_OK) return false;
     if (rclc_executor_add_subscription(&executor, &command_subscriber, &command_msg,
             &command_callback, ON_NEW_DATA) != RCL_RET_OK) return false;
     if (rclc_executor_add_service(&executor, &reset_odometry_service,
@@ -330,29 +368,43 @@ static bool create_entities(void) {
 }
 
 static void destroy_entities(void) {
-    rcl_publisher_fini(&joint_state_publisher, &node);
-    rcl_subscription_fini(&command_subscriber, &node);
-    rcl_service_fini(&reset_odometry_service, &node);
-    
+    rcl_ret_t ret;
+    ret = rcl_publisher_fini(&joint_state_publisher, &node);    (void)ret;
+    ret = rcl_publisher_fini(&imu_publisher, &node);            (void)ret;
+    ret = rcl_subscription_fini(&command_subscriber, &node);    (void)ret;
+    ret = rcl_service_fini(&reset_odometry_service, &node);     (void)ret;
+
     #if CONFIG_SAFE_LOG_LEVEL > 0
-        extern rcl_publisher_t log_publisher; 
-        rcl_publisher_fini(&log_publisher, &node); 
+        extern rcl_publisher_t log_publisher;
+        ret = rcl_publisher_fini(&log_publisher, &node);        (void)ret;
         if (uros_log_queue != NULL) {
             xQueueReset(uros_log_queue);
         }
     #endif
 
-    rcl_timer_fini(&timer);
+    ret = rcl_timer_fini(&timer);                               (void)ret;
+    ret = rcl_timer_fini(&imu_timer);                           (void)ret;
     rclc_executor_fini(&executor);
-    rcl_node_fini(&node);
+    ret = rcl_node_fini(&node);                                 (void)ret;
     rclc_support_fini(&support);
     agent_connected = false;
 }
 
 static void bind_message_memory(void) {
     command_msg.commands.data = joint_command_buffer;
-    command_msg.commands.capacity = 8;
+    command_msg.commands.capacity = MAX_JOINTS;
     command_msg.commands.size = 0;
+
+    /* IMU message — static frame_id, covariances left at zero (unknown) */
+    static char imu_frame_id[] = "imu_link";
+    imu_msg.header.frame_id.data     = imu_frame_id;
+    imu_msg.header.frame_id.size     = sizeof(imu_frame_id) - 1;
+    imu_msg.header.frame_id.capacity = sizeof(imu_frame_id);
+
+    /* -1 in [0] signals "covariance unknown" per REP-145 */
+    imu_msg.orientation_covariance[0]         = -1.0;
+    imu_msg.angular_velocity_covariance[0]    = -1.0;
+    imu_msg.linear_acceleration_covariance[0] = -1.0;
 
     joint_states_msg.header.frame_id.data = (char *)"";
     joint_states_msg.header.frame_id.size = 0;
@@ -458,7 +510,7 @@ void micro_ros_task(void * arg) {
                 state = WAITING_AGENT;
                 break;
         }
-        usleep(10000);
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 
     vTaskDelete(NULL);
@@ -476,12 +528,19 @@ void joint_task(void * arg) {
         .scl_io_num = SCL,
         .sda_io_num = SDA,
         .glitch_ignore_cnt = 7,
-        .flags.enable_internal_pullup = true,
+        .flags.enable_internal_pullup = false,
     };
-    i2c_new_master_bus(&i2c_mst_config, &bus_handle);
+
+    esp_err_t err = i2c_new_master_bus(&i2c_mst_config, &bus_handle);
+    if (err != ESP_OK) {
+        ASYNC_SAFE_LOGE(TAG, "I2C Bus Init Failed: %s. Is the bus stuck or already in use?", esp_err_to_name(err));
+        vTaskDelete(NULL); 
+    }
+
     AS5600_init(bus_handle);
     TCA9548A_init(bus_handle);
     PCF8575_init(bus_handle);
+    ADXL345_init(bus_handle);
 
     for (int i = 0; i < NUM_JOINTS; i++) {
         joint_init(&robot_joints[i]);
@@ -493,12 +552,6 @@ void joint_task(void * arg) {
     while(1) {
         // Block until notified; collect all pending bits
         if (xTaskNotifyWait(0, UINT32_MAX, &notification_value, portMAX_DELAY) == pdTRUE) {
-
-            if (notification_value & NOTIFY_POSITION) {
-                for (int i = 0; i < NUM_JOINTS; i++) {
-                    joint_read_position(&robot_joints[i]);
-                }
-            }
 
             if (notification_value & NOTIFY_VELOCITY) {
 
@@ -606,7 +659,7 @@ void app_main(void) {
         init_microros_log_queue();
     #endif
 
-    // Replace deep queue with an array of size-1 mailboxes
+    // Create per-joint size-1 mailboxes (latest-command-wins)
     for (int i = 0; i < NUM_JOINTS; i++) {
         joint_mailbox[i] = xQueueCreate(1, sizeof(rassor_interfaces__msg__JointCommand));
         if (joint_mailbox[i] == NULL) {

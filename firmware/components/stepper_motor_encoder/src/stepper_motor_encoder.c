@@ -2,7 +2,6 @@
 #include "esp_attr.h"
 #include "stepper_motor_encoder.h"
 #include <math.h>
-#include "esp_timer.h"
 
 #define TAG "stepper_motor_encoder"
 
@@ -12,10 +11,6 @@ typedef struct {
     rmt_encoder_handle_t copy_encoder;
     uint32_t resolution;
     uint32_t active_sample_points;
-    uint32_t symbols_sent;
-    struct {
-        uint32_t is_accel_curve: 1;
-    } flags;
     volatile uint32_t *abort_epoch;
     rmt_symbol_word_t curve_table[STEPPER_MOTOR_CURVE_MAX_SYMBOLS];
 } rmt_stepper_curve_encoder_t;
@@ -53,7 +48,6 @@ static esp_err_t rmt_reset_stepper_motor_curve_encoder(rmt_encoder_t *encoder)
 {
     rmt_stepper_curve_encoder_t *motor_encoder = __containerof(encoder, rmt_stepper_curve_encoder_t, base);
     rmt_encoder_reset(motor_encoder->copy_encoder);
-    motor_encoder->symbols_sent = 0;
     return ESP_OK;
 }
 
@@ -73,7 +67,6 @@ esp_err_t rmt_new_stepper_motor_curve_encoder(const stepper_motor_encoder_config
 
     step_encoder->resolution = config->resolution;
     step_encoder->active_sample_points = 0;
-    step_encoder->symbols_sent = 0;
     step_encoder->abort_epoch = config->abort_epoch;
     step_encoder->base.del = rmt_del_stepper_motor_curve_encoder;
     step_encoder->base.encode = rmt_encode_stepper_motor_curve;
@@ -105,7 +98,6 @@ esp_err_t rmt_update_stepper_motor_curve_table(rmt_encoder_handle_t encoder, con
 
     bool is_accel = update_config->start_freq_hz < update_config->end_freq_hz;
     float dir = is_accel ? 1.0f : -1.0f;
-    motor_encoder->flags.is_accel_curve = is_accel;
 
     float v0 = (float)update_config->start_freq_hz;
     float v_target = (float)update_config->end_freq_hz;
@@ -131,7 +123,6 @@ esp_err_t rmt_update_stepper_motor_curve_table(rmt_encoder_handle_t encoder, con
     }
 
     motor_encoder->active_sample_points = required_steps;
-    motor_encoder->symbols_sent = 0;
 
     float T = fabsf(v_f - v0) / a_avg;
     if (T < 1e-6f) {

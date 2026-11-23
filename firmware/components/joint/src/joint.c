@@ -88,15 +88,13 @@ bool joint_init(robot_joint_t* joint){
     joint->ramp_start_frequency = 0;
     joint->ramp_accel_sign      = 0;
     joint->ramp_done            = false;
-    joint->curve_ready          = false;
 
     // Motion plan
     memset(&joint->motion_plan, 0, sizeof(motion_plan_t));
-    
+
     if (!set_pin(joint->pcf_en_pin, !joint->enabled)) {
-        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to set enable via I2C on pin %d", 
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to set enable via I2C on pin %d",
                         joint->name, (int)joint->pcf_en_pin);
-        //return false;
     }
 
     // RMT CHANNEL INIT
@@ -229,7 +227,8 @@ bool joint_read_position(robot_joint_t* joint) {
 
 // STEPPER MOTOR EXECUTION
 float joint_get_actual_frequency(robot_joint_t* joint) {
-    const char* j_name = joint->name; 
+    const char* j_name = joint->name ? joint->name : "unknown";
+    (void)j_name;
 
     if (joint->phase == PHASE_IDLE) return 0.0f;
     if (joint->phase == PHASE_CRUISE) return joint->motion_plan.peak_freq;
@@ -484,7 +483,7 @@ bool joint_set_enable(robot_joint_t* joint, bool enable){
     if(joint->enabled == enable) return true;
 
     if (!set_pin(joint->pcf_en_pin, !enable)) { // HIGH deactivates the driver
-        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to set enable v  %d via I2C", joint->name, (int)joint->pcf_en_pin);
+        ASYNC_SAFE_LOGE(TAG, "[%s] Failed to set enable pin %d via I2C", joint->name, (int)joint->pcf_en_pin);
         return false;
     }
     

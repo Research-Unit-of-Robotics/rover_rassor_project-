@@ -2,7 +2,6 @@
 
 #include <stdint.h>
 #include "driver/rmt_encoder.h"
-#include "motion_profile.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,7 +44,7 @@ typedef struct {
 
 /**
  * @brief Create stepper motor curve encoder
- *s
+ *
  * @param[in] config Encoder configuration
  * @param[out] ret_encoder Returned encoder handle
  * @return
@@ -55,21 +54,16 @@ typedef struct {
  */
 esp_err_t rmt_new_stepper_motor_curve_encoder(const stepper_motor_encoder_config_t *config, rmt_encoder_handle_t *ret_encoder);
 
-// updates the curve table
+// Updates the curve table
 esp_err_t rmt_update_stepper_motor_curve_table(rmt_encoder_handle_t encoder, const stepper_motor_curve_update_config_t *update_config);
 
-// gets the active points from the curve
+// Gets the active points from the curve
 uint32_t rmt_stepper_get_active_points(rmt_encoder_handle_t encoder);
 
-// aborts the curve encoder
-void rmt_stepper_curve_encoder_abort(rmt_encoder_handle_t encoder);
-
 esp_err_t rmt_stepper_uniform_prepare_payload(rmt_encoder_handle_t encoder,
-                                               uint32_t freq_hz,
-                                               uint32_t step_count,
-                                               stepper_motor_uniform_payload_t *out_payload);
-
-void rmt_stepper_uniform_encoder_abort(rmt_encoder_handle_t encoder);
+                                              uint32_t freq_hz,
+                                              uint32_t step_count,
+                                              stepper_motor_uniform_payload_t *out_payload);
 
 /**
  * @brief Create RMT encoder for encoding step motor uniform phase into RMT symbols

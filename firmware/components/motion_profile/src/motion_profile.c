@@ -13,7 +13,7 @@ bool motion_profile_calculate(
     float target_freq,
     motion_plan_t* out_plan
 ) {
-     ASYNC_SAFE_LOGD(TAG, "--- Profile Calc Start | CurFreq: %.1f | TgtFreq: %.1f | TgtSteps: %lu ---", 
+    ASYNC_SAFE_LOGD(TAG, "--- Profile Calc Start | CurFreq: %.1f | TgtFreq: %.1f | TgtSteps: %lu ---",
                     (double)current_freq, (double)target_freq, (unsigned long)target_steps);
                     
     if (config == NULL || out_plan == NULL) {
@@ -54,7 +54,7 @@ bool motion_profile_calculate(
     const float ve_sq = ve * ve;
     const float two_a_avg = 2.0f * a_avg;
 
-     if (target_steps == 0) {
+    if (target_steps == 0) {
         if (v0 <= ve) {
             out_plan->accel_steps = 0;
             out_plan->cruise_steps = 0;
@@ -71,12 +71,12 @@ bool motion_profile_calculate(
             out_plan->decel_steps = stop_steps;
             out_plan->peak_freq = v0;
         }
-        
+
         out_plan->direction = current_dir;
         out_plan->start_freq = v0;
         out_plan->end_freq = ve;
         out_plan->requires_reversal = false;
-        
+
         ASYNC_SAFE_LOGD(TAG, "Plan: target_steps=0 (Stop) | decel_steps: %lu", (unsigned long)out_plan->decel_steps);
         return true;
     }
@@ -84,22 +84,23 @@ bool motion_profile_calculate(
     out_plan->direction = target_dir;
     out_plan->start_freq = v0;
     out_plan->end_freq = ve;
-    
-    // checks if direction is reversed
+    out_plan->requires_reversal = false;
+
+    // Check if direction is reversed while moving
     if (current_dir != target_dir && v0_raw > ve) {
         float stop_steps_f = (v0_raw * v0_raw - ve * ve) / (2.0f * a_avg);
         uint32_t stop_steps = (uint32_t)fminf(stop_steps_f, (float)target_steps);
         if (stop_steps < 1) stop_steps = 1;
 
-        out_plan->direction        = current_dir;   
-        out_plan->start_freq       = v0_raw;
-        out_plan->peak_freq        = v0_raw;
-        out_plan->end_freq         = ve;
-        out_plan->accel_steps      = 0;
-        out_plan->cruise_steps     = 0;
-        out_plan->decel_steps      = stop_steps;
-        out_plan->requires_reversal = true;   // NEW field on motion_plan_t
-        
+        out_plan->direction         = current_dir;
+        out_plan->start_freq        = v0_raw;
+        out_plan->peak_freq         = v0_raw;
+        out_plan->end_freq          = ve;
+        out_plan->accel_steps       = 0;
+        out_plan->cruise_steps      = 0;
+        out_plan->decel_steps       = stop_steps;
+        out_plan->requires_reversal = true;
+
         ASYNC_SAFE_LOGD(TAG, "Plan: Reversal Required | stop_steps: %lu", (unsigned long)stop_steps);
         return true;
     }
