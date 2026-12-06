@@ -18,6 +18,10 @@ except ImportError:
 
 import cv2
 import lz4.block
+try:
+    import zstandard as zstd
+except ImportError:
+    zstd = None
 import numpy as np
 from dotenv import load_dotenv
 
@@ -373,8 +377,14 @@ class CameraReceiverNode(Node):
 
         header = Header(stamp=stamp, frame_id=frame_id)
 
-        if rgb_np is not None and rgb_np.shape[:2] == (h, w):
-            sub_rgb = rgb_np[::step, ::step]
+        if rgb_np is not None:
+            rh, rw = rgb_np.shape[:2]
+            if (rh, rw) == (h, w):
+                sub_rgb = rgb_np[::step, ::step]
+            else:
+                ry = np.clip((v_indices * (rh / float(h))).astype(np.int32), 0, rh - 1)
+                rx = np.clip((u_indices * (rw / float(w))).astype(np.int32), 0, rw - 1)
+                sub_rgb = rgb_np[np.ix_(ry, rx)]
             rgb_valid = sub_rgb[valid]
             r = rgb_valid[:, 0].astype(np.uint32)
             g = rgb_valid[:, 1].astype(np.uint32)
@@ -505,6 +515,10 @@ async def depth_data_task(dt: rtc.RemoteDataTrack, node: CameraReceiverNode, sto
 
             if df_proto.compression == rover_payload_pb2.COMPRESSION_LZ4:
                 raw_bytes = lz4.block.decompress(df_proto.data, uncompressed_size=df_proto.uncompressed_size)
+            elif df_proto.compression == rover_payload_pb2.COMPRESSION_ZSTD:
+                if zstd is None:
+                    raise RuntimeError("Received ZSTD depth frame, but 'zstandard' Python package is not installed")
+                raw_bytes = zstd.ZstdDecompressor().decompress(df_proto.data, max_output_size=df_proto.uncompressed_size)
             else:
                 raw_bytes = df_proto.data
 

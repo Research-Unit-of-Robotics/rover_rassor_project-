@@ -16,6 +16,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -39,6 +40,13 @@ public:
     const std::string& requiredControlRole() const noexcept { return control_required_role_; }
 
 private:
+    enum class DepthCompressionMethod {
+        None,
+        Lz4Default,
+        Lz4Fast,
+        Zstd
+    };
+
     void dispatchCallback();
     void publishZeroTwist();
 
@@ -102,8 +110,15 @@ private:
     std::mutex depth_send_mutex_;
     uint32_t depth_seq_{0};
     std::string serialize_buf_;
-    std::vector<char> lz4_buf_;
+    std::vector<char> compress_buf_;
+    std::vector<uint8_t> decimated_depth_buf_;
     rover::protocol::DepthFrame depth_pb_;
+
+    // Bandwidth benchmarking counters (guarded by depth_send_mutex_)
+    std::chrono::steady_clock::time_point stats_window_start_{std::chrono::steady_clock::now()};
+    uint64_t stats_depth_raw_bytes_{0};
+    uint64_t stats_depth_wire_bytes_{0};
+    uint32_t stats_depth_frames_{0};
 
     std::mutex telem_send_mutex_;
     uint32_t telemetry_seq_{0};
@@ -117,8 +132,25 @@ private:
     std::atomic<bool> shutting_down_{false};
     std::atomic<bool> reconnect_requested_{false};
 
+    // Video & Bandwidth experimentation parameters
     int video_width_{640};
     int video_height_{480};
+    livekit::VideoCodec video_codec_{livekit::VideoCodec::VP8};
+    livekit::VideoEncoderBackend video_encoder_backend_{livekit::VideoEncoderBackend::Auto};
+    livekit::DegradationPreference video_degradation_{livekit::DegradationPreference::Balanced};
+    bool video_simulcast_{false};
+    bool room_dynacast_{false};
+    bool video_convert_i420_{false};
+    bool video_embed_timestamp_{true};
+
+    DepthCompressionMethod depth_compression_{DepthCompressionMethod::Lz4Default};
+    int depth_lz4_acceleration_{4};
+    int depth_zstd_level_{1};
+    int depth_decimation_{1};
+    int depth_quantize_shift_{0};
+    uint16_t depth_max_range_mm_{0};
     float depth_scale_m_{0.001f};
+    bool enable_bandwidth_stats_{false};
+
     std::string control_required_role_;
 };

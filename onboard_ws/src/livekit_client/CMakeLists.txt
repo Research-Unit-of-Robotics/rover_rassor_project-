@@ -44,9 +44,10 @@ find_library(LIVEKIT_LIBRARY
 # Include the local protobuf build script you just created
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/protobuf.cmake)
 
-# Find LZ4
+# Find LZ4 and optional Zstandard
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LZ4 REQUIRED liblz4)
+pkg_check_modules(ZSTD QUIET libzstd)
 
 # -----------------------------------------------------------------------------
 # Protobuf Code Generation
@@ -93,6 +94,7 @@ target_include_directories(livekit_component PRIVATE
   ${LIVEKIT_INCLUDE_DIR}
   ${Protobuf_INCLUDE_DIRS}
   ${LZ4_INCLUDE_DIRS}
+  ${ZSTD_INCLUDE_DIRS}
 )
 
 ament_target_dependencies(livekit_component
@@ -108,6 +110,11 @@ target_link_libraries(livekit_component
   protobuf::libprotobuf    
   ${LZ4_LIBRARIES}
 )
+
+if(ZSTD_FOUND)
+  target_compile_definitions(livekit_component PRIVATE LIVEKIT_CLIENT_HAS_ZSTD=1)
+  target_link_libraries(livekit_component ${ZSTD_LIBRARIES})
+endif()
 
 # -----------------------------------------------------------------------------
 # 6. Register Component & Install

@@ -75,7 +75,31 @@ def generate_launch_description():
                  parameters=[{
                      'livekit_url': livekit_url,
                      'livekit_token': livekit_token,
+                     # Video codec & transport experiments:
+                     #   video_codec: 'vp8' | 'vp9' | 'h264' | 'av1' | 'h265'
+                     #   video_encoder_backend: 'auto' | 'software' | 'hardware' | 'vaapi' | 'nvenc'
+                     #   video_degradation: 'balanced' | 'maintain_framerate' | 'maintain_resolution' | 'maintain_both'
+                     'video_codec': 'vp8',
+                     'video_encoder_backend': 'auto',
+                     'video_degradation': 'balanced',
+                     'video_max_bitrate_kbps': 1500,
+                     'video_max_fps': 15.0,
+                     'video_convert_i420': False,
+                     'video_embed_timestamp': True,
+                     # Depth / LiDAR bandwidth experiments:
+                     #   depth_compression: 'lz4_fast' | 'lz4' | 'zstd' | 'none'
+                     #   depth_decimation: 1 (full), 2 (1/4 pixels), 4 (1/16 pixels)
+                     #   depth_quantize_shift: bit shift to zero noisy LSBs (e.g. 2 => 4 mm steps)
+                     #   depth_max_range_mm: clamp background beyond range to 0 (e.g. 6000)
                      'depth_max_fps': 10.0,
+                     'depth_compression': 'lz4_fast',
+                     'depth_lz4_acceleration': 4,
+                     'depth_zstd_level': 1,
+                     'depth_decimation': 1,
+                     'depth_quantize_shift': 2,
+                     'depth_max_range_mm': 6000,
+                     'imu_max_fps': 30.0,
+                     'enable_bandwidth_stats': True,
                  }],
                  remappings=[
                      ('image_raw', '/color/image_raw'),
