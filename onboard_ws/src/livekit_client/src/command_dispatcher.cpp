@@ -1,17 +1,20 @@
 #include "livekit_client/command_dispatcher.hpp"
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Thread-safe Command Queue
-// ─────────────────────────────────────────────────────────────────────────────
-void CommandDispatcher::enqueue(const RoverCommand& cmd) {
+void CommandDispatcher::setLatest(const RoverCommand& cmd) {
     std::lock_guard<std::mutex> lock(mutex_);
-    queue_.push(cmd);
+    latest_ = cmd;
+    has_pending_ = true;
 }
 
-bool CommandDispatcher::dequeue(RoverCommand& cmd) {
+bool CommandDispatcher::takeLatest(RoverCommand& cmd) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (queue_.empty()) return false;
-    cmd = queue_.front();
-    queue_.pop();
+    if (!has_pending_) return false;
+    cmd = latest_;
+    has_pending_ = false;
     return true;
+}
+
+void CommandDispatcher::clear() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    has_pending_ = false;
 }

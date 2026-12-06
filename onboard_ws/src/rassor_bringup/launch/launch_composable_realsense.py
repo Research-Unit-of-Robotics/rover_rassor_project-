@@ -35,7 +35,7 @@ def generate_launch_description():
 
                     'unite_imu_method': 1, 
                     'rgb_camera.profile': '640x480x15',
-                    'depth_module.profile': '640x480x15',
+                    'depth_module.profile': '320x240x30',
 
                     'enable_infra': False,
                     'enable_infra1': False,
@@ -74,12 +74,12 @@ def generate_launch_description():
                  name='livekit_node',
                  parameters=[{
                      'livekit_url': livekit_url,
-                     'livekit_token': livekit_token
+                     'livekit_token': livekit_token,
+                     'depth_max_fps': 10.0,
                  }],
                  remappings=[
                      ('image_raw', '/color/image_raw'),
                      ('cmd_vel', '/teleop/cmd_vel'),
-                     ('joint_commands', '/joint_commands')
                  ],
                  extra_arguments=[
                      {'use_intra_process_comms': True},

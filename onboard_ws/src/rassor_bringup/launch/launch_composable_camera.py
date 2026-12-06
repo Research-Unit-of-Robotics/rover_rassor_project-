@@ -40,12 +40,13 @@ def generate_launch_description():
                  name='livekit_node',
                  parameters=[{
                      'livekit_url': livekit_url,
-                     'livekit_token': livekit_token
+                     'livekit_token': livekit_token,
+                     'video_width': 1280,
+                     'video_height': 720,
                  }],
                  remappings=[
                      ('image_raw', '/camera/image_raw'),
                      ('cmd_vel', '/teleop/cmd_vel'),
-                     ('joint_commands', '/joint_commands')
                  ],
                  extra_arguments=[
                      {'use_intra_process_comms': True},

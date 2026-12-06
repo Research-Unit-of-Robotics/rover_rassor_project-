@@ -14,16 +14,17 @@
 #include "livekit/video_source.h"
 #include "livekit/local_video_track.h"
 
-#include <deque>
-#include <mutex>
-#include <memory>
+#include <array>
 #include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
-
+#include <vector>
 
 #include "livekit_client/types.hpp"
 
-class LatencyManager;
 class CommandDispatcher;
 class RobotRoomDelegate;
 
@@ -33,10 +34,13 @@ public:
     ~LivekitTwist() override;
 
     void enqueueCommand(const RoverCommand& cmd);
+    void handleControlLost(const char* reason);
+    void requestReconnect();
+    const std::string& requiredControlRole() const noexcept { return control_required_role_; }
 
 private:
-    void releaseLivekitResources();
     void dispatchCallback();
+    void publishZeroTwist();
 
     void imageCallback(sensor_msgs::msg::Image::UniquePtr frame);
     void depthCallback(sensor_msgs::msg::Image::UniquePtr frame);
@@ -45,9 +49,10 @@ private:
     void imuCallback(sensor_msgs::msg::Imu::UniquePtr msg);
     void jointStateCallback(sensor_msgs::msg::JointState::UniquePtr msg);
 
-    void publishTelemetryPacket(uint64_t timestamp_us, const sensor_msgs::msg::Imu* imu_sample);
-    void connectAndPublish();
-    void buildConfigPayload(const std::vector<std::string>&);
+    void connectLoop();
+    void buildConfigPayload();
+
+    uint64_t stampOrNowUs(const builtin_interfaces::msg::Time& stamp) const;
 
     // ROS Publishers / Subscribers
     rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_pub_;
@@ -56,58 +61,64 @@ private:
     rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr depth_info_sub_;
     rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr color_info_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
-    rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_best_effort_sub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_state_sub_;
 
     rclcpp::TimerBase::SharedPtr dispatch_timer_;
+    rclcpp::TimerBase::SharedPtr config_timer_;
 
-    // LiveKit Room state
+    // LiveKit Room & Track handles (guarded by room_mutex_)
     std::mutex room_mutex_;
-    std::unique_ptr<livekit::Room> room_;
-    std::shared_ptr<RobotRoomDelegate> lk_delegate_;
     std::shared_ptr<livekit::VideoSource> video_source_;
     std::shared_ptr<livekit::LocalVideoTrack> video_track_;
-
-    // Data tracks
     std::shared_ptr<livekit::LocalDataTrack> depth_track_;
     std::shared_ptr<livekit::LocalDataTrack> telemetry_track_;
     std::shared_ptr<livekit::LocalDataTrack> config_track_;
+    std::atomic<bool> tracks_ready_{false};
 
-    // Telemetry Caching, IMU-LiDAR Sync Buffer & Sequence Counters
-    std::mutex data_mutex_;
-    std::deque<sensor_msgs::msg::Imu> imu_buffer_;
-    sensor_msgs::msg::Imu latest_imu_;
-    sensor_msgs::msg::JointState latest_joint_state_;
-    bool has_imu_{false};
-    bool has_joint_state_{false};
-    uint64_t last_imu_push_us_{0};
-
+    // RobotConfig caching (guarded by config_mutex_)
     std::mutex config_mutex_;
     std::vector<std::string> cached_joint_names_;
     sensor_msgs::msg::CameraInfo depth_cam_info_;
     sensor_msgs::msg::CameraInfo color_cam_info_;
+    std::string imu_frame_id_{"imu_link"};
+    std::array<double, 9> imu_ori_cov_{0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01};
+    std::array<double, 9> imu_gyr_cov_{0.001, 0.0, 0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.001};
+    std::array<double, 9> imu_acc_cov_{0.01, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01};
     bool has_depth_info_{false};
     bool has_color_info_{false};
+    std::atomic<bool> has_imu_info_{false};
+    std::atomic<bool> config_ready_{false};
+    std::vector<uint8_t> config_payload_;
 
-    uint32_t telemetry_seq_{0};
-    uint32_t depth_seq_{0};
+    // Software rate-limiting state (lock-free fast rejection before compression/serialization)
+    uint64_t depth_gate_interval_us_{0};
+    uint64_t imu_gate_interval_us_{0};
+    std::atomic<uint64_t> last_depth_push_us_{0};
+    std::atomic<uint64_t> last_imu_push_us_{0};
 
     std::shared_ptr<CommandDispatcher> dispatcher_;
-    std::shared_ptr<LatencyManager> latency_mgr_;
 
-    // Reusable buffers to avoid per-callback heap allocations
+    // Reusable serialization/compression buffers (each stream protected by its own mutex)
+    std::mutex depth_send_mutex_;
+    uint32_t depth_seq_{0};
+    std::string serialize_buf_;
+    std::vector<char> lz4_buf_;
+    rover::protocol::DepthFrame depth_pb_;
+
     std::mutex telem_send_mutex_;
-    std::string serialize_buf_;              // protobuf serialization target
-    std::string telem_serialize_buf_;        // telemetry protobuf serialization target
-    std::vector<char> lz4_buf_;              // LZ4 compression scratch space
-    rover::protocol::DepthFrame depth_pb_;   // reused protobuf message
-    rover::protocol::VehicleTelemetry telem_pb_; // reused protobuf message
-    
+    uint32_t telemetry_seq_{0};
+    std::string telem_serialize_buf_;
+    rover::protocol::VehicleTelemetry telem_pb_;
 
-    std::thread                         connect_thread_;
-    std::atomic<bool>                   shutting_down_{false};
-    std::atomic<bool>                   config_ready_{false};
-    rclcpp::TimerBase::SharedPtr        config_timer_;
-    std::vector<uint8_t>                config_payload_;
-    int                                 video_width_, video_height_;
+    // Connection worker & shutdown synchronization
+    std::mutex lifecycle_mutex_;
+    std::condition_variable shutdown_cv_;
+    std::thread connect_thread_;
+    std::atomic<bool> shutting_down_{false};
+    std::atomic<bool> reconnect_requested_{false};
+
+    int video_width_{640};
+    int video_height_{480};
+    float depth_scale_m_{0.001f};
+    std::string control_required_role_;
 };

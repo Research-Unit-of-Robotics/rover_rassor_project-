@@ -77,7 +77,6 @@ endif()
 # 4. Declare Your ROS 2 Component (Shared Library)
 # -----------------------------------------------------------------------------
 add_library(livekit_component SHARED 
-  src/latency_manager.cpp
   src/command_dispatcher.cpp
   src/room_delegate.cpp
   src/livekit_twist.cpp

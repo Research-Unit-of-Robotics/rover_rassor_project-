@@ -1,22 +1,22 @@
 #pragma once
 
-#include <queue>
 #include <mutex>
 #include "livekit_client/types.hpp"
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Thread-safe Command Queue
-// ─────────────────────────────────────────────────────────────────────────────
+// Thread-safe single-slot mailbox (latest-command-wins, zero heap allocations)
 class CommandDispatcher {
 public:
     CommandDispatcher() = default;
     ~CommandDispatcher() = default;
 
-    void enqueue(const RoverCommand& cmd);
+    void setLatest(const RoverCommand& cmd);
 
-    bool dequeue(RoverCommand& cmd);
+    bool takeLatest(RoverCommand& cmd);
+
+    void clear();
 
 private:
-    std::queue<RoverCommand> queue_;
-    mutable std::mutex       mutex_;
+    RoverCommand       latest_{};
+    bool               has_pending_{false};
+    mutable std::mutex mutex_;
 };

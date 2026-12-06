@@ -2,32 +2,12 @@
 #include <cstdint>
 
 #pragma pack(push, 1)
-// ─────────────────────────────────────────────────────────────────────────────
-// Binary Struct for Incoming Packets
-// ─────────────────────────────────────────────────────────────────────────────
+// Binary Struct for Incoming Teleop Control Packets (12 bytes)
 struct RoverCommand {
     uint32_t timestamp; // ms since sender boot
-    float    x;         // linear.x  (forward/backward)
-    float    y;         // angular.z (left/right turn)
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Binary Struct for Outgoing Telemetry
-// ─────────────────────────────────────────────────────────────────────────────
-struct Telemetry {
-    float temperature;
-    float humidity;
-    float latitude;
-    float longitude;
-    float encoder1;
-    float encoder2;
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Binary Struct for Joint Commands
-// ─────────────────────────────────────────────────────────────────────────────
-struct JointCommandPacket {
-    int32_t step_frequency[8];
-    uint8_t enable[8];
+    float    x;         // normalized linear.x  (forward/backward)
+    float    y;         // normalized angular.z (left/right turn)
 };
 #pragma pack(pop)
+
+static_assert(sizeof(RoverCommand) == 12, "RoverCommand wire size must be 12 bytes");
