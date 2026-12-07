@@ -91,7 +91,7 @@ def generate_launch_description():
                      #   depth_decimation: 1 (320x240), 2 (160x120), 4 (80x60)
                      #   depth_quantize_shift: 2 => 4 mm steps (RMSE ~1.9 mm, below L515 noise floor)
                      #   depth_max_range_mm: clamp background beyond range to 0 (6000 mm = 6 m)
-                     'depth_max_fps': 10.0,
+                     'depth_max_fps': 15.0,
                      'depth_compression': 'zstd',
                      'depth_lz4_acceleration': 4,
                      'depth_zstd_level': 1,
@@ -100,7 +100,7 @@ def generate_launch_description():
                      'depth_max_range_mm': 6000,
                      'imu_max_fps': 20.0,
                      # Set True when diagnosing live DataTrack wire bitrate
-                     'enable_bandwidth_stats': False,
+                     'enable_bandwidth_stats': True,
                  }],
                  remappings=[
                      ('image_raw', '/color/image_raw'),
