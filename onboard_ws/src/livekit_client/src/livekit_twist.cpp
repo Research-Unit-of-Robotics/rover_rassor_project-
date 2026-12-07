@@ -95,8 +95,8 @@ LivekitTwist::LivekitTwist(const rclcpp::NodeOptions & options)
     // Video parameters & experimental codec/format options
     declare_parameter<int>("video_width", 640);
     declare_parameter<int>("video_height", 480);
-    declare_parameter<int>("video_max_bitrate_kbps", 1500);
-    declare_parameter<double>("video_max_fps", 20.0);
+    declare_parameter<int>("video_max_bitrate_kbps", 1200);
+    declare_parameter<double>("video_max_fps", 15.0);
     declare_parameter<std::string>("video_codec", "vp8");
     declare_parameter<std::string>("video_encoder_backend", "auto");
     declare_parameter<std::string>("video_degradation", "balanced");
@@ -107,14 +107,14 @@ LivekitTwist::LivekitTwist(const rclcpp::NodeOptions & options)
 
     // Depth & telemetry rate / compression / preprocessing parameters
     declare_parameter<double>("depth_max_fps", 10.0);
-    declare_parameter<double>("imu_max_fps", 30.0);
+    declare_parameter<double>("imu_max_fps", 20.0);
     declare_parameter<double>("depth_scale_m", 0.001);
-    declare_parameter<std::string>("depth_compression", "lz4"); // none | lz4 | lz4_fast | zstd
+    declare_parameter<std::string>("depth_compression", "zstd"); // none | lz4 | lz4_fast | zstd
     declare_parameter<int>("depth_lz4_acceleration", 4);
     declare_parameter<int>("depth_zstd_level", 1);
-    declare_parameter<int>("depth_decimation", 1);
-    declare_parameter<int>("depth_quantize_shift", 0);
-    declare_parameter<int>("depth_max_range_mm", 0);
+    declare_parameter<int>("depth_decimation", 2);
+    declare_parameter<int>("depth_quantize_shift", 2);
+    declare_parameter<int>("depth_max_range_mm", 6000);
     declare_parameter<bool>("enable_bandwidth_stats", false);
 
     video_width_            = static_cast<int>(get_parameter("video_width").as_int());

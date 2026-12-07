@@ -143,12 +143,12 @@ private:
     bool video_convert_i420_{false};
     bool video_embed_timestamp_{true};
 
-    DepthCompressionMethod depth_compression_{DepthCompressionMethod::Lz4Default};
+    DepthCompressionMethod depth_compression_{DepthCompressionMethod::Zstd};
     int depth_lz4_acceleration_{4};
     int depth_zstd_level_{1};
-    int depth_decimation_{1};
-    int depth_quantize_shift_{0};
-    uint16_t depth_max_range_mm_{0};
+    int depth_decimation_{2};
+    int depth_quantize_shift_{2};
+    uint16_t depth_max_range_mm_{6000};
     float depth_scale_m_{0.001f};
     bool enable_bandwidth_stats_{false};
 

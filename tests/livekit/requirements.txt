@@ -1,0 +1,8 @@
+# Standalone non-ROS dependencies for LiveKit receiver & bandwidth benchmark
+livekit>=1.0.0
+livekit-api>=1.0.0
+protobuf>=4.25.0
+lz4>=4.0.0
+zstandard>=0.22.0
+numpy>=1.24.0
+python-dotenv>=1.0.0
